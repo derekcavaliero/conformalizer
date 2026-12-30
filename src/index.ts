@@ -414,7 +414,8 @@ class Conformalizer
 
   /**
    * Builds the form part of a payload: form metadata and `field_values`, plus
-   * `user_data` for the events that carry it (see USER_DATA_EVENTS). `id`,
+   * `user_data` for the events that carry it (see USER_DATA_EVENTS) and the
+   * configured impression thresholds for `form_impression`. `id`,
    * `name` and `provider` can be set with `data-form-*` attributes (`id` also
    * with `data-formid`, which some form tools use).
    */
@@ -442,6 +443,13 @@ class Conformalizer
       method: (attr('method') || 'get').toLowerCase(),
       field_values,
     };
+
+    if (type === 'impression') {
+      meta.impression = {
+        threshold: config.impressionThreshold,
+        duration: config.impressionDuration,
+      };
+    }
 
     return withUserData ? { form: meta, user_data } : { form: meta };
   }
@@ -680,6 +688,7 @@ export type {
   FieldConfig,
   FieldValues,
   FormMeta,
+  ImpressionMeta,
   Mode,
   OnBeforeDecorate,
   OnBeforeEmit,

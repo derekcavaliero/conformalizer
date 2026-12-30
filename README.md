@@ -81,6 +81,7 @@ If `onBeforeDecorate` or `onBeforeEmit` throws, the error is always logged with 
 
 - `gtm.element` is the form element, so GTM's built-in Form variables (Form ID, Form Classes, Form Element, etc.) work with Conformalizer events. It's a DOM reference, not plain data: don't send it to tags as a value.
 - `form.field_values` is included on every event. `user_data` is only included on `form_context` and `form_submit`; on other events the key is absent, so check the event type before reading it in `onBeforeEmit`.
+- `form_impression` also includes the configured `impressionThreshold` and `impressionDuration` as `form.impression.threshold` (fraction, e.g. `0.5`) and `form.impression.duration` (milliseconds, e.g. `2000`). They're the settings, not measurements: an impression triggered early by an interaction reports the same values. Other events don't push `form.impression`, but GTM's data model keeps it after the impression, so later tags on the page can read it too.
 - Values are read with `FormData`. Only mapped fields are included, empty or whitespace-only values are skipped, repeated values (checkboxes, multi-selects) are comma-joined, and files are skipped.
 - `userData: true` fields go into `user_data`. Their output key must be one of: `first_name`, `last_name`, `email`, `phone`, `city`, `region`, `postal_code`, `country`, `date_of_birth`, `gender`. Fields with any other key are ignored. Values are not normalized yet.
 - `form.id`, `form.name` and `form.provider` use the first non-empty value, in this order (`onBeforeEmit` can still override them):

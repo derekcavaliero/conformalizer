@@ -46,6 +46,12 @@ export interface ExtractedFields {
   user_data: UserData;
 }
 
+// The configured settings that decide what counts as an impression.
+export interface ImpressionMeta {
+  threshold: number; // fraction (0-1)
+  duration: number; // milliseconds
+}
+
 export interface FormMeta {
   id: string;
   name: string;
@@ -53,6 +59,7 @@ export interface FormMeta {
   action: string;
   method: string;
   field_values: FieldValues;
+  impression?: ImpressionMeta; // `impression` only
 }
 
 // Everything in a payload except `event`, built from the form. Defined

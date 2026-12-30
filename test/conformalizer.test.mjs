@@ -680,6 +680,32 @@ test('impression fires after the duration at or above the threshold', async () =
   assert.deepEqual(events(), ['dsc.form_detect', 'dsc.form_impression']);
 });
 
+test('only impression carries the configured impression thresholds', () => {
+  const { window, create, $, focus, submit } = setupImpression();
+  create({ emits: ['impression', 'start', 'context', 'submit'], impressionThreshold: 0.33, impressionDuration: 1500 });
+  focus($('[name=Email]'));
+  submit($('#contact'));
+  const carried = Array.from(window.dataLayer, ({ event, form }) => [
+    event,
+    'impression' in form,
+    form.impression?.threshold,
+    form.impression?.duration,
+  ]);
+  assert.deepEqual(carried, [
+    ['dsc.form_detect', false, undefined, undefined],
+    ['dsc.form_impression', true, 0.33, 1500],
+    ['dsc.form_start', false, undefined, undefined],
+    ['dsc.form_context', false, undefined, undefined],
+    ['dsc.form_submit', false, undefined, undefined],
+  ]);
+});
+
+test('impression reports the default thresholds', () => {
+  const { create, $ } = setupImpression();
+  const { form } = create().emit('impression', $('#contact'));
+  assert.deepEqual({ ...form.impression }, { threshold: 0.5, duration: 2000 });
+});
+
 test('impression does not fire below the threshold', async () => {
   const { create, $, show, sleep, impressions } = setupImpression();
   create(IMP);
