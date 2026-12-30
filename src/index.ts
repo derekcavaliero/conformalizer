@@ -25,6 +25,8 @@ const USER_DATA_KEYS: readonly string[] = [
 
 const CONTROLS = 'input,select,textarea';
 
+const SNAPSHOT_ATTRS = ['id', 'name', 'action', 'method'];
+
 /** `PhoneNumber` -> `phone_number`, `Project Type` -> `project_type`. */
 const snakeCase = (str: string): string =>
   str
@@ -50,6 +52,8 @@ class Conformalizer
   #detected = new WeakSet<HTMLFormElement>();
   #touched = new WeakMap<HTMLFormElement, Set<string | Element>>();
   #started = new WeakSet<HTMLFormElement>();
+  /** Form attributes captured at detect time, for scripts that strip them later. */
+  #snapshots = new WeakMap<HTMLFormElement, Record<string, string>>();
   /** Forms with direct-mode listeners, so destroy() can detach them. */
   #directForms = new Set<HTMLFormElement>();
   #observer: MutationObserver | null = null;
@@ -105,7 +109,7 @@ class Conformalizer
     const config = this.#config;
     let payload: Payload = {
       event: `${config.namespace}.form_${type}`,
-      ...Conformalizer.#formMeta(form, config),
+      ...this.#formMeta(form),
       ...extra,
     } as Payload;
 
@@ -137,6 +141,7 @@ class Conformalizer
     this.#detected = new WeakSet();
     this.#touched = new WeakMap();
     this.#started = new WeakSet();
+    this.#snapshots = new WeakMap();
   }
 
   /**
@@ -161,6 +166,9 @@ class Conformalizer
       const name = field.as || snakeCase(key);
       if (field.userData && !USER_DATA_KEYS.includes(name)) continue;
 
+      // user_data never carries empty values.
+      if (field.userData && !value.trim()) continue;
+
       const target = field.userData ? userData : fieldValues;
       target[name] = target[name] === undefined ? value : `${target[name]},${value}`;
     }
@@ -168,10 +176,14 @@ class Conformalizer
     return { field_values: fieldValues, user_data: userData as Partial<Record<UserDataKey, string>> };
   }
 
-  static #formMeta(form: HTMLFormElement, config: ResolvedConfig): Omit<Payload, 'event'>
+  #formMeta(form: HTMLFormElement): Omit<Payload, 'event'>
   {
-    // getAttribute avoids named controls (e.g. <input name="id">) shadowing form properties.
-    const attr = (name: string) => form.getAttribute(name) || '';
+    const config = this.#config;
+    const snapshot = this.#snapshots.get(form);
+    // getAttribute avoids named controls (e.g. <input name="id">) shadowing form
+    // properties. Falls back to the detect-time value if the attribute was
+    // removed or emptied since (e.g. AJAX form scripts clearing `action`).
+    const attr = (name: string) => form.getAttribute(name) || snapshot?.[name] || '';
     const { field_values, user_data } = Conformalizer.getFields(form, config.fields);
 
     return {
@@ -207,6 +219,10 @@ class Conformalizer
   {
     if (this.#detected.has(form)) return;
     this.#detected.add(form);
+
+    const snapshot: Record<string, string> = {};
+    SNAPSHOT_ATTRS.forEach((name) => { snapshot[name] = form.getAttribute(name) || ''; });
+    this.#snapshots.set(form, snapshot);
 
     this.#decorate(form);
 

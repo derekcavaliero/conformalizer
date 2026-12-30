@@ -260,3 +260,35 @@ test('start fires for controls associated via form="id" outside the form', () =>
   focus($('#outside'));
   assert.deepEqual(events(), ['dsc.form_detect', 'dsc.form_start']);
 });
+
+test('user_data skips empty and whitespace-only values', () => {
+  const { window, create, $, submit } = setup(
+    `<form id="f"><input name="Email" value=""><input name="PhoneNumber" value="   "><input name="FirstName" value="Jane"><input name="ProjectType" value=""></form>`,
+  );
+  create();
+  submit($('#f'));
+  const payload = window.dataLayer.at(-1);
+  assert.deepEqual({ ...payload.user_data }, { first_name: 'Jane' });
+  assert.equal('email' in payload.user_data, false);
+  assert.equal(payload.form.field_values.project_type, '');
+});
+
+test('form attributes fall back to the detect-time snapshot when removed later', () => {
+  const { window, create, $, submit } = setup();
+  create();
+  const form = $('#contact');
+  form.removeAttribute('action');
+  form.setAttribute('method', '');
+  submit(form);
+  const meta = window.dataLayer.at(-1).form;
+  assert.equal(meta.action, '/thanks');
+  assert.equal(meta.method, 'post');
+});
+
+test('live form attributes win over the snapshot when changed', () => {
+  const { window, create, $, submit } = setup();
+  create();
+  $('#contact').setAttribute('action', '/changed');
+  submit($('#contact'));
+  assert.equal(window.dataLayer.at(-1).form.action, '/changed');
+});
