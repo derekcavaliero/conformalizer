@@ -47,9 +47,12 @@
       fields: [
         { key: 'ProjectType', as: 'project_type' },
         { key: 'Interests' },
-        { key: 'FirstName', userData: true },
-        { key: 'Email', as: 'email', userData: true },
-        { key: 'PhoneNumber', as: 'phone', userData: true },
+        // Misplaced on purpose: moved to user_data, with a console warning.
+        { key: 'Email' },
+      ],
+      userData: [
+        { key: 'FirstName' },
+        { key: 'PhoneNumber', as: 'phone' },
       ],
     });
   </script>

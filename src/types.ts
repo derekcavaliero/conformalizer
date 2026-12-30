@@ -26,16 +26,40 @@ export interface FieldConfig {
   key: string;
 
   /**
-   * Output key. Defaults to snake_case(key). Must be a UserDataKey when
-   * `userData` is true.
+   * Output key. Defaults to snake_case(key).
    */
   as?: string;
 
   /**
-   * Route the value to the top-level `user_data` object.
+   * Keep the field in `field_values` even if its name looks like user data.
    */
-  userData?: boolean;
+  skipUserDataCheck?: boolean;
 }
+
+export interface UserDataFieldConfig {
+  /**
+   * The field's `name` attribute.
+   */
+  key: string;
+
+  /**
+   * Output key. Defaults to snake_case(key), which must then be a UserDataKey.
+   */
+  as?: UserDataKey;
+}
+
+// Where a field's value goes. `caught` fields were mapped in `fields` but look
+// like user data: they only fill `user_data` keys that are still empty.
+export type FieldTarget = 'field_values' | 'user_data' | 'caught';
+
+export interface ResolvedField {
+  key: string;
+  name: string; // output key
+  target: FieldTarget;
+}
+
+// [pattern for a snake_case name, `user_data` key or null if there is none]
+export type UserDataPattern = [pattern: RegExp, key: UserDataKey | null];
 
 export type FieldValues = Record<string, string>;
 
@@ -96,7 +120,17 @@ export interface ConformalizerConfig {
   mode?: Mode;
   emits?: EmitType[];
   provider?: string;
+
+  /**
+   * Fields for `form.field_values`. Ones that look like user data are moved to
+   * `user_data` or dropped, unless `skipUserDataCheck` is set.
+   */
   fields?: FieldConfig[];
+
+  /**
+   * Fields for the top-level `user_data` object.
+   */
+  userData?: UserDataFieldConfig[];
 
   /**
    * Distinct fields interacted with before `form_start` fires.

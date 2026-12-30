@@ -12,23 +12,14 @@ import type {
   Payload,
   PayloadBody,
   ResolvedConfig,
+  ResolvedField,
   Timer,
   TouchedFields,
   UserData,
+  UserDataFieldConfig,
+  UserDataKey,
 } from './types';
-
-const USER_DATA_KEYS: readonly string[] = [
-  'first_name',
-  'last_name',
-  'email',
-  'phone',
-  'city',
-  'region',
-  'postal_code',
-  'country',
-  'date_of_birth',
-  'gender',
-];
+import { isUserDataValue, matchUserData, USER_DATA_KEYS } from './user-data';
 
 const CONTROLS = 'input,select,textarea';
 
@@ -63,6 +54,7 @@ class Conformalizer
   static #version = __VERSION__;
 
   #config: ResolvedConfig;
+  #fields: ResolvedField[]; // `fields` and `userData`, resolved once
   #listeners: Listener[] = [];
 
   // Detection and decoration.
@@ -106,6 +98,7 @@ class Conformalizer
       emits: ['start', 'submit'],
       provider: 'custom',
       fields: [],
+      userData: [],
       startThreshold: 1,
       impressionThreshold: 0.5,
       impressionDuration: 2000,
@@ -116,15 +109,7 @@ class Conformalizer
       ...config,
     };
 
-    this.#config.fields = this.#config.fields.filter((field) => {
-      const valid = !field.userData || USER_DATA_KEYS.includes(field.as || snakeCase(field.key));
-
-      if (!valid) {
-        this.#log('Invalid userData key, field ignored:', field);
-      }
-
-      return valid;
-    });
+    this.#fields = Conformalizer.#resolveFields(this.#config.fields, this.#config.userData);
 
     const emits = this.#config.emits;
 
@@ -258,44 +243,113 @@ class Conformalizer
   /**
    * Pluck mapped field values from a form. Unmapped fields and files are
    * excluded, as are empty values; repeated values (checkboxes,
-   * multi-selects) are comma-joined.
+   * multi-selects) are comma-joined. `fields` that look like user data are
+   * moved to `user_data` or dropped.
    */
-  static getFields(form: HTMLFormElement, fieldConfig: FieldConfig[]): ExtractedFields
+  static getFields(form: HTMLFormElement, fields: FieldConfig[], userData: UserDataFieldConfig[] = []): ExtractedFields
+  {
+    return Conformalizer.#extract(form, Conformalizer.#resolveFields(fields, userData));
+  }
+
+  /**
+   * Works out where each configured field goes. `userData` wins if a key is in
+   * both arrays. Problems are always logged, even without `debug`, because the
+   * field won't end up where the config says.
+   */
+  static #resolveFields(fields: FieldConfig[], userData: UserDataFieldConfig[]): ResolvedField[]
+  {
+    const resolved = new Map<string, ResolvedField>();
+
+    userData.forEach(({ key, as }) => {
+      const name = as || snakeCase(key);
+
+      if (!USER_DATA_KEYS.includes(name)) {
+        console.warn(`Conformalizer: ✘ \`${key}\` (invalid user_data key)`);
+        return;
+      }
+
+      resolved.set(key, { key, name, target: 'user_data' });
+    });
+
+    const userDataFields = new Set(resolved.keys());
+
+    fields.forEach(({ key, as, skipUserDataCheck }) => {
+      if (userDataFields.has(key)) {
+        return;
+      }
+
+      const name = as || snakeCase(key);
+      let match: UserDataKey | null | undefined;
+
+      if (!skipUserDataCheck) {
+        match = matchUserData(snakeCase(name));
+
+        // Also check the original name, so renaming a field can't hide it.
+        if (match === undefined) {
+          match = matchUserData(snakeCase(key));
+        }
+      }
+
+      if (match === undefined) {
+        resolved.set(key, { key, name, target: 'field_values' });
+        return;
+      }
+
+      console.warn(`Conformalizer: ✘ \`${key}\` (suspected user-data)`);
+
+      if (match) {
+        resolved.set(key, { key, name: match, target: 'caught' });
+      } else {
+        resolved.delete(key);
+      }
+    });
+
+    return Array.from(resolved.values());
+  }
+
+  /**
+   * Reads the values of resolved fields from a form.
+   */
+  static #extract(form: HTMLFormElement, fields: ResolvedField[]): ExtractedFields
   {
     const fieldValues: FieldValues = {};
     const userData: Record<string, string> = {};
+    const caught: Record<string, string> = {};
 
     // Building FormData walks the whole form and fires a `formdata` event on
     // it, so skip it when there is nothing to read.
-    if (!fieldConfig.length) {
+    if (!fields.length) {
       return { field_values: fieldValues, user_data: userData as UserData };
     }
 
-    const map = new Map(fieldConfig.map((field) => [field.key, field]));
+    const map = new Map(fields.map((field) => [field.key, field]));
 
     for (const [key, value] of new FormData(form)) {
       const field = map.get(key);
 
-      if (!field || typeof value !== 'string') {
-        continue;
-      }
-
-      const name = field.as || snakeCase(key);
-
-      if (field.userData && !USER_DATA_KEYS.includes(name)) {
-        continue;
-      }
-
       // Empty values are never emitted.
-      if (!value.trim()) {
+      if (!field || typeof value !== 'string' || !value.trim()) {
         continue;
       }
 
-      const target = field.userData ? userData : fieldValues;
-      target[name] = Object.hasOwn(target, name) ? `${target[name]},${value}` : value;
+      const { name, target } = field;
+
+      if (target === 'caught') {
+        // The first valid value wins: joining e.g. an email and its
+        // confirmation would make both useless.
+        if (!Object.hasOwn(caught, name) && isUserDataValue(name, value)) {
+          caught[name] = value;
+        }
+
+        continue;
+      }
+
+      const values = target === 'user_data' ? userData : fieldValues;
+      values[name] = Object.hasOwn(values, name) ? `${values[name]},${value}` : value;
     }
 
-    return { field_values: fieldValues, user_data: userData as UserData };
+    // Merged last, so `userData` fields win whatever their order in the form.
+    return { field_values: fieldValues, user_data: { ...caught, ...userData } as UserData };
   }
 
   /**
@@ -430,10 +484,10 @@ class Conformalizer
     const attr = (name: string) => form.getAttribute(name) || snapshot?.[name] || '';
     const data = (name: string) => form.getAttribute(`data-form-${name}`);
 
-    // userData fields aren't even read for events that don't carry them.
+    // User data fields aren't even read for events that don't carry them.
     const withUserData = USER_DATA_EVENTS.includes(type);
-    const fields = withUserData ? config.fields : config.fields.filter((field) => !field.userData);
-    const { field_values, user_data } = Conformalizer.getFields(form, fields);
+    const fields = withUserData ? this.#fields : this.#fields.filter((field) => field.target === 'field_values');
+    const { field_values, user_data } = Conformalizer.#extract(form, fields);
 
     const meta: FormMeta = {
       id: data('id') || form.getAttribute('data-formid') || attr('id') || UNKNOWN_ID,
@@ -694,5 +748,6 @@ export type {
   OnBeforeEmit,
   Payload,
   UserData,
+  UserDataFieldConfig,
   UserDataKey,
 } from './types';

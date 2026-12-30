@@ -1,6 +1,6 @@
 # conformalizer
 
-A tiny (~2.4 KB gzipped), dependency-free library that normalizes form interactions into consistent `dataLayer` events. It's built to be dropped into a GTM Custom HTML tag as a dataLayer adapter.
+A tiny (~3.2 KB gzipped), dependency-free library that normalizes form interactions into consistent `dataLayer` events. It's built to be dropped into a GTM Custom HTML tag as a dataLayer adapter.
 
 ## Install (GTM Custom HTML)
 
@@ -16,8 +16,10 @@ A tiny (~2.4 KB gzipped), dependency-free library that normalizes form interacti
     selector: 'form:has(input[name="Email"]):has(input[name="PhoneNumber"])',
     fields: [
       { key: 'ProjectType', as: 'project_type' },
-      { key: 'Email', as: 'email', userData: true },
-      { key: 'PhoneNumber', as: 'phone', userData: true },
+    ],
+    userData: [
+      { key: 'Email' },
+      { key: 'PhoneNumber', as: 'phone' },
     ],
   });
 </script>
@@ -34,7 +36,8 @@ You can create multiple instances, for example one per form provider or markup p
 | `mode` | `'delegate'` | `'delegate'` attaches listeners to `document`. `'direct'` attaches them to each detected form; use it when site scripts call `stopPropagation()`. |
 | `emits` | `['start', 'submit']` | Any of `'impression'`, `'start'`, `'submit'`, `'context'`. `detect` always fires. |
 | `provider` | `'custom'` | A label written to `form.provider`. A form's `data-form-provider` attribute overrides it. |
-| `fields` | `[]` | `{ key, as?, userData? }`. `key` is the field's `name` attribute. `as` renames it in the output (default: `snake_case(key)`). |
+| `fields` | `[]` | Fields for `form.field_values`: `{ key, as?, skipUserDataCheck? }`. `key` is the field's `name` attribute. `as` renames it in the output (default: `snake_case(key)`). Fields that look like user data are [moved or dropped](#user-data). |
+| `userData` | `[]` | Fields for `user_data`: `{ key, as? }`. The output key must be a [supported key](#user-data). |
 | `startThreshold` | `1` | Number of distinct fields a user must interact with before `form_start` fires. |
 | `impressionThreshold` | `0.5` | Fraction (0–1) of the form, or of the viewport's height for tall forms, that must be visible for `form_impression`. |
 | `impressionDuration` | `2000` | Milliseconds the form must stay visible, without interruption, for `form_impression`. |
@@ -83,7 +86,6 @@ If `onBeforeDecorate` or `onBeforeEmit` throws, the error is always logged with 
 - `form.field_values` is included on every event. `user_data` is only included on `form_context` and `form_submit`; on other events the key is absent, so check the event type before reading it in `onBeforeEmit`.
 - `form_impression` also includes the configured `impressionThreshold` and `impressionDuration` as `form.impression.threshold` (fraction, e.g. `0.5`) and `form.impression.duration` (milliseconds, e.g. `2000`). They're the settings, not measurements: an impression triggered early by an interaction reports the same values. Other events don't push `form.impression`, but GTM's data model keeps it after the impression, so later tags on the page can read it too.
 - Values are read with `FormData`. Only mapped fields are included, empty or whitespace-only values are skipped, repeated values (checkboxes, multi-selects) are comma-joined, and files are skipped.
-- `userData: true` fields go into `user_data`. Their output key must be one of: `first_name`, `last_name`, `email`, `phone`, `city`, `region`, `postal_code`, `country`, `date_of_birth`, `gender`. Fields with any other key are ignored. Values are not normalized yet.
 - `form.id`, `form.name`, `form.provider` and `form.action` use the first non-empty value, in this order (`onBeforeEmit` can still override them):
 
   | Key | Order |
@@ -95,6 +97,24 @@ If `onBeforeDecorate` or `onBeforeEmit` throws, the error is always logged with 
 
   > Some form tools set `data-form-id` or `data-formid` themselves. On those forms, `form.id` is that value rather than the element's `id`.
 - `id`, `name`, `action` and `method` are read when the event fires. If an attribute is empty or missing by then (for example an AJAX form script clears `action`), the value saved when the form was detected is used.
+
+## User data
+
+Map personal data in `userData`, not `fields`. The output key (`as`, or `snake_case(key)`) must be one of: `first_name`, `last_name`, `email`, `phone`, `city`, `region`, `postal_code`, `country`, `date_of_birth`, `gender`. Fields with any other key are ignored, with a console warning. Values are not normalized yet.
+
+As a safety net, `fields` entries whose `key` or `as` looks like user data never reach `form.field_values`, on any event:
+
+- If the name matches a `user_data` key, the value is moved there on the events that carry `user_data`, unless a `userData` field already filled that key. If several such fields match the same key, the first valid value is used.
+- `email`, `phone` and `date_of_birth` values must also look like an email address, a phone number (at least 7 digits) or a full numeric date (`1990-05-14`, `05/14/1990`). Otherwise they're dropped, so a "City of Birth" field never becomes `date_of_birth`.
+- Names that look personal but have no `user_data` key (for example `full_name`, `street_address`, `password`) are dropped.
+
+Each affected field logs a `console.warn` (``Conformalizer: ✘ `Email` (suspected user-data)``) when the instance is created, even without `debug`. To fix it, map the field in `userData`. If a field is caught by mistake, set `skipUserDataCheck` to keep it in `field_values`:
+
+```js
+fields: [{ key: 'PhoneModel', skipUserDataCheck: true }]
+```
+
+> This is a guardrail, not a guarantee. It can't recognize opaque names (`input_3`) or personal data typed into a free-text field, and it can't tell whose details a field holds (`referral_email`).
 
 ## Decoration
 

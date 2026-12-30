@@ -23,9 +23,12 @@ const SELECTOR = 'form:has(input[name="Email"]):has(input[name="PhoneNumber"])';
 const FIELDS = [
   { key: 'ProjectType', as: 'project_type' },
   { key: 'Interests' },
-  { key: 'Email', as: 'email', userData: true },
-  { key: 'PhoneNumber', as: 'phone', userData: true },
-  { key: 'FirstName', userData: true },
+];
+
+const USER_DATA = [
+  { key: 'Email' },
+  { key: 'PhoneNumber', as: 'phone' },
+  { key: 'FirstName' },
 ];
 
 /**
@@ -38,7 +41,7 @@ function setup(html = FORM, { beforeLoad } = {}) {
   beforeLoad?.(window);
   window.eval(BUILD);
   const create = (config = {}) =>
-    new window.Conformalizer({ selector: SELECTOR, fields: FIELDS, ...config });
+    new window.Conformalizer({ selector: SELECTOR, fields: FIELDS, userData: USER_DATA, ...config });
   const events = (name = 'dataLayer') => Array.from(window[name] || [], (p) => p.event);
   const $ = (sel) => window.document.querySelector(sel);
   const submit = (form) =>
@@ -199,14 +202,14 @@ test('every event carries field_values, only context and submit carry user_data'
 
 test('invalid userData keys are ignored', () => {
   const { window, create, $, submit } = setup();
-  create({ fields: [{ key: 'Email', as: 'mail', userData: true }] });
+  create({ userData: [{ key: 'Email', as: 'mail' }] });
   submit($('#contact'));
   assert.deepEqual({ ...window.dataLayer.at(-1).user_data }, {});
 });
 
 test('address is not a userData key, and is not emitted anywhere', () => {
   const { window, create, $, submit } = setup('<form><input name="Street Address" value="1 Main St"></form>');
-  create({ selector: 'form', fields: [{ key: 'Street Address', as: 'address', userData: true }] });
+  create({ selector: 'form', userData: [{ key: 'Street Address', as: 'address' }] });
   submit($('form'));
   Array.from(window.dataLayer).forEach(({ 'gtm.element': element, ...payload }) => {
     assert.equal(JSON.stringify(payload).includes('1 Main St'), false);
@@ -485,6 +488,139 @@ test('data-form-* attributes from onBeforeDecorate apply from detect, and onBefo
   assert.deepEqual([event, meta.name, meta.provider], ['dsc.form_detect', 'Decorated', 'callback']);
 });
 
+// --- user data safety net --------------------------------------------------
+
+/**
+ * Submits a form built from `[name, value]` inputs and returns its last
+ * payload, every payload as JSON (without the element), and the warnings.
+ */
+function submitInputs(inputs, config) {
+  const html = inputs.map(([name, value]) => `<input name="${name}" value="${value}">`).join('');
+  const { window, create, $, submit, focus } = setup(`<form>${html}</form>`);
+  const warnings = [];
+  window.console.warn = (...args) => warnings.push(args.join(' '));
+  create({ selector: 'form', fields: [], userData: [], ...config });
+  focus($('input'));
+  submit($('form'));
+  const payloads = Array.from(window.dataLayer, ({ 'gtm.element': element, ...payload }) => JSON.stringify(payload));
+  const { form, user_data } = window.dataLayer.at(-1);
+  return { fieldValues: { ...form.field_values }, userData: { ...user_data }, payloads, warnings };
+}
+
+test('user data mapped in fields is moved to user_data, and kept off other events', () => {
+  const { fieldValues, userData, payloads } = submitInputs(
+    [['Email', 'jane@example.com'], ['ProjectType', 'kitchen']],
+    { fields: [{ key: 'Email' }, { key: 'ProjectType' }] },
+  );
+  assert.deepEqual(fieldValues, { project_type: 'kitchen' });
+  assert.deepEqual(userData, { email: 'jane@example.com' });
+  assert.deepEqual(payloads.map((json) => json.includes('jane@example.com')), [false, false, true]); // detect, start, submit
+});
+
+test('impression does not carry caught user data', () => {
+  const { create, $ } = setup();
+  const { form } = create({ fields: [{ key: 'Email' }], userData: [] }).emit('impression', $('#contact'));
+  assert.deepEqual({ ...form.field_values }, {});
+});
+
+test('both the output key and the original name are checked', () => {
+  const { fieldValues, userData } = submitInputs(
+    [['Email', 'jane@example.com'], ['input_3', '555-010-0000']],
+    { fields: [{ key: 'Email', as: 'contact_method' }, { key: 'input_3', as: 'phone' }] },
+  );
+  assert.deepEqual(fieldValues, {});
+  assert.deepEqual(userData, { email: 'jane@example.com', phone: '555-010-0000' });
+});
+
+test('userData fields win over caught ones, unless they are empty', () => {
+  const config = { fields: [{ key: 'AltEmail' }], userData: [{ key: 'Email' }] };
+  const alt = ['AltEmail', 'alt@example.com'];
+  const main = ['Email', 'main@example.com'];
+  [[alt, main], [main, alt]].forEach((inputs) => {
+    const { fieldValues, userData } = submitInputs(inputs, config);
+    assert.deepEqual(fieldValues, {});
+    assert.deepEqual(userData, { email: 'main@example.com' });
+  });
+  assert.deepEqual(submitInputs([['Email', ''], alt], config).userData, { email: 'alt@example.com' });
+});
+
+test('a key in both arrays is treated as userData, without a warning', () => {
+  const { fieldValues, userData, warnings } = submitInputs(
+    [['Email', 'jane@example.com']],
+    { fields: [{ key: 'Email' }], userData: [{ key: 'Email' }] },
+  );
+  assert.deepEqual(fieldValues, {});
+  assert.deepEqual(userData, { email: 'jane@example.com' });
+  assert.deepEqual(warnings, []);
+});
+
+test('the first valid value is used when several caught fields share a key', () => {
+  const { userData } = submitInputs(
+    [['EmailOptIn', 'yes'], ['Email', 'a@example.com'], ['ConfirmEmail', 'b@example.com']],
+    { fields: [{ key: 'EmailOptIn' }, { key: 'Email' }, { key: 'ConfirmEmail' }] },
+  );
+  assert.deepEqual(userData, { email: 'a@example.com' });
+});
+
+test('birth fields that are not dates are dropped', () => {
+  const inputs = [['City of Birth', 'Chicago'], ['BirthState', 'Illinois'], ['birth_country', 'US'], ['birth_month', '5']];
+  const { fieldValues, userData } = submitInputs(inputs, { fields: inputs.map(([key]) => ({ key })) });
+  assert.deepEqual(fieldValues, {});
+  assert.deepEqual(userData, {});
+});
+
+test('date_of_birth accepts full numeric dates only', () => {
+  const dob = (value) => submitInputs([['DOB', value]], { fields: [{ key: 'DOB' }] }).userData.date_of_birth;
+  ['1990-05-14', '05/14/1990', '5.14.90', '19900514'].forEach((value) => {
+    assert.equal(dob(value), value);
+  });
+  ['May 14, 1990', 'Chicago 1', '5', '1990', '60601-1234'].forEach((value) => {
+    assert.equal(dob(value), undefined, value);
+  });
+});
+
+test('values that do not fit, and names without a user_data key, are dropped', () => {
+  const inputs = [['email_opt_in', 'yes'], ['phone_type', 'home'], ['full_name', 'Jane Doe'], ['Name', 'Jane'], ['Street Address', '1 Main St'], ['CompanyName', 'Acme']];
+  const { fieldValues, userData } = submitInputs(inputs, { fields: inputs.map(([key]) => ({ key })) });
+  assert.deepEqual(fieldValues, { company_name: 'Acme' });
+  assert.deepEqual(userData, {});
+});
+
+test('skipUserDataCheck keeps a field in field_values', () => {
+  const { fieldValues, userData, warnings } = submitInputs(
+    [['PhoneModel', 'Pixel']],
+    { fields: [{ key: 'PhoneModel', skipUserDataCheck: true }] },
+  );
+  assert.deepEqual(fieldValues, { phone_model: 'Pixel' });
+  assert.deepEqual(userData, {});
+  assert.deepEqual(warnings, []);
+});
+
+test('each misplaced or invalid field warns once, without its value', () => {
+  const { warnings } = submitInputs(
+    [['Email', 'jane@example.com'], ['FullName', 'Jane Doe'], ['Phone', '555-010-0000'], ['ProjectType', 'kitchen']],
+    { fields: [{ key: 'Email' }, { key: 'FullName' }, { key: 'ProjectType' }], userData: [{ key: 'Phone', as: 'telephone' }] },
+  );
+  assert.deepEqual(warnings, [
+    'Conformalizer: ✘ `Phone` (invalid user_data key)',
+    'Conformalizer: ✘ `Email` (suspected user-data)',
+    'Conformalizer: ✘ `FullName` (suspected user-data)',
+  ]);
+  assert.doesNotMatch(warnings.join(), /jane@|Jane Doe|555/);
+});
+
+test('static getFields has the same safety net', () => {
+  const { window, $ } = setup();
+  window.console.warn = () => {};
+  const { field_values, user_data } = window.Conformalizer.getFields(
+    $('#contact'),
+    [{ key: 'Email' }, { key: 'ProjectType' }],
+    [{ key: 'FirstName' }],
+  );
+  assert.deepEqual({ ...field_values }, { project_type: 'kitchen' });
+  assert.deepEqual({ ...user_data }, { email: 'jane@example.com', first_name: 'Jane' });
+});
+
 // --- scanning and per-event work -------------------------------------------
 
 /**
@@ -576,10 +712,10 @@ test('FormData is not built when no fields are mapped', () => {
       };
     },
   });
-  create({ fields: [] });
+  create({ fields: [], userData: [] });
   submit($('#contact'));
   assert.equal(built, 0);
-  create({ fields: [{ key: 'Email', userData: true }] });
+  create({ fields: [], userData: [{ key: 'Email' }] });
   assert.equal(built, 0); // detect doesn't carry user_data, so there is nothing to read
   submit($('#contact'));
   assert.equal(built, 1); // the counter works
