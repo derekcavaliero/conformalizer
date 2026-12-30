@@ -28,6 +28,10 @@ const FIELDS = [
   { key: 'FirstName', userData: true },
 ];
 
+/**
+ * Creates a fresh happy-dom window with `html` in the body and the built
+ * library loaded. `beforeLoad(window)` runs before the library is evaluated.
+ */
 function setup(html = FORM, { beforeLoad } = {}) {
   const window = new Window({ url: 'https://example.com' });
   window.document.body.innerHTML = html;
@@ -130,7 +134,8 @@ test('submit payload shape', () => {
   const { window, create, $, submit } = setup();
   create();
   submit($('#contact'));
-  const payload = window.dataLayer.at(-1);
+  const { 'gtm.element': element, ...payload } = window.dataLayer.at(-1);
+  assert.equal(element, $('#contact'));
   assert.deepEqual(JSON.parse(JSON.stringify(payload)), {
     event: 'dsc.form_submit',
     form: {
@@ -294,7 +299,6 @@ test('live form attributes win over the snapshot when changed', () => {
   assert.equal(window.dataLayer.at(-1).form.action, '/changed');
 });
 
-
 // --- form_impression -------------------------------------------------------
 
 /**
@@ -304,17 +308,40 @@ test('live form attributes win over the snapshot when changed', () => {
  */
 function setupImpression(html = FORM) {
   const observers = [];
+
   class FakeIO {
+    /**
+     * Records the callback and options, and registers itself in `observers`.
+     */
     constructor(callback, options) {
       this.callback = callback;
       this.options = options;
       this.targets = new Set();
       observers.push(this);
     }
-    observe(t) { this.targets.add(t); }
-    unobserve(t) { this.targets.delete(t); }
-    disconnect() { this.targets.clear(); }
+
+    /**
+     * Starts reporting entries for a target.
+     */
+    observe(t) {
+      this.targets.add(t);
+    }
+
+    /**
+     * Stops reporting entries for a target.
+     */
+    unobserve(t) {
+      this.targets.delete(t);
+    }
+
+    /**
+     * Stops reporting entries for every target.
+     */
+    disconnect() {
+      this.targets.clear();
+    }
   }
+
   let hidden = false;
   const ctx = setup(html, {
     beforeLoad(window) {
@@ -327,7 +354,10 @@ function setupImpression(html = FORM) {
   });
   const show = (form, ratio, { span = ratio * 0.1 } = {}) => {
     observers.forEach((io) => {
-      if (!io.targets.has(form)) return;
+      if (!io.targets.has(form)) {
+        return;
+      }
+
       io.callback([{
         target: form,
         isIntersecting: ratio > 0 || span > 0,
@@ -467,7 +497,9 @@ test('impression is not set up unless opted in', async () => {
 
 test('impression is a no-op without IntersectionObserver', () => {
   const { create, $, submit, events } = setup(FORM, {
-    beforeLoad(window) { delete window.IntersectionObserver; window.IntersectionObserver = undefined; },
+    beforeLoad(window) {
+      window.IntersectionObserver = undefined;
+    },
   });
   create(IMP);
   submit($('#contact'));
