@@ -3,7 +3,6 @@ export type UserDataKey =
   | 'last_name'
   | 'email'
   | 'phone'
-  | 'address'
   | 'city'
   | 'region'
   | 'postal_code'

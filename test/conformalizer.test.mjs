@@ -204,6 +204,15 @@ test('invalid userData keys are ignored', () => {
   assert.deepEqual({ ...window.dataLayer.at(-1).user_data }, {});
 });
 
+test('address is not a userData key, and is not emitted anywhere', () => {
+  const { window, create, $, submit } = setup('<form><input name="Street Address" value="1 Main St"></form>');
+  create({ selector: 'form', fields: [{ key: 'Street Address', as: 'address', userData: true }] });
+  submit($('form'));
+  Array.from(window.dataLayer).forEach(({ 'gtm.element': element, ...payload }) => {
+    assert.equal(JSON.stringify(payload).includes('1 Main St'), false);
+  });
+});
+
 test('context fires before bubble-phase submit handlers', () => {
   const { window, create, events, $, submit } = setup();
   create({ emits: ['context'] });

@@ -22,7 +22,6 @@ const USER_DATA_KEYS: readonly string[] = [
   'last_name',
   'email',
   'phone',
-  'address',
   'city',
   'region',
   'postal_code',
