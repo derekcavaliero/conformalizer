@@ -78,7 +78,7 @@ You can create multiple instances, for example one per form provider or markup p
 ```
 
 - `gtm.element` is the form element, so GTM's built-in Form variables (Form ID, Form Classes, Form Element, etc.) work with Conformalizer events. It's a DOM reference, not plain data: don't send it to tags as a value.
-- `form.field_values` and `user_data` are only included on `form_context` and `form_submit`. Every other event carries form metadata only. In `onBeforeEmit`, check the event type before reading them.
+- `form.field_values` is included on every event. `user_data` is only included on `form_context` and `form_submit`; on other events the key is absent, so check the event type before reading it in `onBeforeEmit`.
 - Values are read with `FormData`. Only mapped fields are included, empty or whitespace-only values are skipped, repeated values (checkboxes, multi-selects) are comma-joined, and files are skipped.
 - `userData: true` fields go into `user_data`. Their output key must be one of: `first_name`, `last_name`, `email`, `phone`, `address`, `city`, `region`, `postal_code`, `country`, `date_of_birth`, `gender`. Fields with any other key are ignored. Values are not normalized yet.
 - `id`, `name`, `action` and `method` are read when the event fires. If an attribute is empty or missing by then (for example an AJAX form script clears `action`), the value saved when the form was detected is used.

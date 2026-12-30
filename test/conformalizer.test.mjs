@@ -152,7 +152,7 @@ test('submit payload shape', () => {
   });
 });
 
-test('only context and submit carry field_values and user_data', () => {
+test('every event carries field_values, only context and submit carry user_data', () => {
   const { window, create, $, submit, focus } = setup(FORM, {
     beforeLoad(window) {
       window.IntersectionObserver = class {
@@ -171,13 +171,13 @@ test('only context and submit carry field_values and user_data', () => {
   create({ emits: ['impression', 'start', 'context', 'submit'] });
   focus($('[name=Email]'));
   submit($('#contact'));
-  const carried = Array.from(window.dataLayer, (p) => [p.event, 'field_values' in p.form, 'user_data' in p].join(' '));
+  const carried = Array.from(window.dataLayer, (p) => [p.event, p.form.field_values.project_type, 'user_data' in p].join(' '));
   assert.deepEqual(carried, [
-    'dsc.form_detect false false',
-    'dsc.form_impression false false',
-    'dsc.form_start false false',
-    'dsc.form_context true true',
-    'dsc.form_submit true true',
+    'dsc.form_detect kitchen false',
+    'dsc.form_impression kitchen false',
+    'dsc.form_start kitchen false',
+    'dsc.form_context kitchen true',
+    'dsc.form_submit kitchen true',
   ]);
 });
 
@@ -435,8 +435,8 @@ test('FormData is not built when no fields are mapped', () => {
   create({ fields: [] });
   submit($('#contact'));
   assert.equal(built, 0);
-  create({ emits: ['submit'] });
-  assert.equal(built, 0); // detect carries no field data
+  create({ fields: [{ key: 'Email', userData: true }] });
+  assert.equal(built, 0); // detect doesn't carry user_data, so there is nothing to read
   submit($('#contact'));
   assert.equal(built, 1); // the counter works
 });

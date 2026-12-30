@@ -53,7 +53,7 @@ export interface FormMeta {
   provider: string;
   action: string;
   method: string;
-  field_values?: FieldValues; // `context` and `submit` only
+  field_values: FieldValues;
 }
 
 // Everything in a payload except `event`, built from the form. Defined

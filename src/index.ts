@@ -37,8 +37,8 @@ const SNAPSHOT_ATTRS = ['id', 'name', 'action', 'method'];
 
 const EVENT_TYPES: readonly EventType[] = ['detect', 'impression', 'start', 'input_change', 'context', 'submit'];
 
-// The only events that carry `form.field_values` and `user_data`.
-const DATA_EVENTS: readonly EventType[] = ['context', 'submit'];
+// The only events that carry `user_data`.
+const USER_DATA_EVENTS: readonly EventType[] = ['context', 'submit'];
 
 // Milliseconds to wait after a DOM insertion before scanning for new forms, so
 // bursts of insertions share one scan.
@@ -390,8 +390,8 @@ class Conformalizer
   }
 
   /**
-   * Builds the form part of a payload: form metadata, plus `field_values` and
-   * `user_data` for the events that carry them (see DATA_EVENTS).
+   * Builds the form part of a payload: form metadata and `field_values`, plus
+   * `user_data` for the events that carry it (see USER_DATA_EVENTS).
    */
   #formMeta(type: EventType, form: HTMLFormElement): PayloadBody
   {
@@ -403,21 +403,21 @@ class Conformalizer
     // removed or emptied since (e.g. AJAX form scripts clearing `action`).
     const attr = (name: string) => form.getAttribute(name) || snapshot?.[name] || '';
 
+    // userData fields aren't even read for events that don't carry them.
+    const withUserData = USER_DATA_EVENTS.includes(type);
+    const fields = withUserData ? config.fields : config.fields.filter((field) => !field.userData);
+    const { field_values, user_data } = Conformalizer.getFields(form, fields);
+
     const meta: FormMeta = {
       id: attr('id'),
       name: attr('name'),
       provider: config.provider,
       action: attr('action'),
       method: (attr('method') || 'get').toLowerCase(),
+      field_values,
     };
 
-    if (!DATA_EVENTS.includes(type)) {
-      return { form: meta };
-    }
-
-    const { field_values, user_data } = Conformalizer.getFields(form, config.fields);
-
-    return { form: { ...meta, field_values }, user_data };
+    return withUserData ? { form: meta, user_data } : { form: meta };
   }
 
   /**
