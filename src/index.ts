@@ -372,13 +372,17 @@ class Conformalizer
 
   /**
    * Decorates a form with `data-*` attributes on detection (default
-   * `data-conformalizer="<namespace>"`). `onBeforeDecorate` may modify the
+   * `data-conformalizer="<namespace>"` and
+   * `data-form-provider="<provider>"`). `onBeforeDecorate` may modify the
    * attributes or return `false` to skip. If it throws, the error is logged and
    * the default is used. Existing attributes are never changed.
    */
   #decorate(form: HTMLFormElement): void
   {
-    const build = (): DecorateAttrs => ({ 'data-conformalizer': this.#config.namespace });
+    const build = (): DecorateAttrs => ({
+      'data-conformalizer': this.#config.namespace,
+      'data-form-provider': this.#config.provider,
+    });
 
     let attrs = build();
 
@@ -408,7 +412,8 @@ class Conformalizer
 
   /**
    * Builds the form part of a payload: form metadata and `field_values`, plus
-   * `user_data` for the events that carry it (see USER_DATA_EVENTS).
+   * `user_data` for the events that carry it (see USER_DATA_EVENTS). `id`,
+   * `name` and `provider` can be set with `data-form-*` attributes.
    */
   #formMeta(type: EventType, form: HTMLFormElement): PayloadBody
   {
@@ -419,6 +424,7 @@ class Conformalizer
     // properties. Falls back to the detect-time value if the attribute was
     // removed or emptied since (e.g. AJAX form scripts clearing `action`).
     const attr = (name: string) => form.getAttribute(name) || snapshot?.[name] || '';
+    const data = (name: string) => form.getAttribute(`data-form-${name}`);
 
     // userData fields aren't even read for events that don't carry them.
     const withUserData = USER_DATA_EVENTS.includes(type);
@@ -426,9 +432,9 @@ class Conformalizer
     const { field_values, user_data } = Conformalizer.getFields(form, fields);
 
     const meta: FormMeta = {
-      id: attr('id'),
-      name: attr('name'),
-      provider: config.provider,
+      id: data('id') || attr('id'),
+      name: data('name') || attr('name'),
+      provider: data('provider') || config.provider,
       action: attr('action'),
       method: (attr('method') || 'get').toLowerCase(),
       field_values,

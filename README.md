@@ -33,7 +33,7 @@ You can create multiple instances, for example one per form provider or markup p
 | `namespace` | `'dsc'` | Event prefix: `<namespace>.form_<type>`. |
 | `mode` | `'delegate'` | `'delegate'` attaches listeners to `document`. `'direct'` attaches them to each detected form; use it when site scripts call `stopPropagation()`. |
 | `emits` | `['start', 'submit']` | Any of `'impression'`, `'start'`, `'submit'`, `'context'`. `detect` always fires. |
-| `provider` | `'custom'` | A label written to `form.provider`. |
+| `provider` | `'custom'` | A label written to `form.provider`. A form's `data-form-provider` attribute overrides it. |
 | `fields` | `[]` | `{ key, as?, userData? }`. `key` is the field's `name` attribute. `as` renames it in the output (default: `snake_case(key)`). |
 | `startThreshold` | `1` | Number of distinct fields a user must interact with before `form_start` fires. |
 | `impressionThreshold` | `0.5` | Fraction (0–1) of the form, or of the viewport's height for tall forms, that must be visible for `form_impression`. |
@@ -83,11 +83,26 @@ If `onBeforeDecorate` or `onBeforeEmit` throws, the error is always logged with 
 - `form.field_values` is included on every event. `user_data` is only included on `form_context` and `form_submit`; on other events the key is absent, so check the event type before reading it in `onBeforeEmit`.
 - Values are read with `FormData`. Only mapped fields are included, empty or whitespace-only values are skipped, repeated values (checkboxes, multi-selects) are comma-joined, and files are skipped.
 - `userData: true` fields go into `user_data`. Their output key must be one of: `first_name`, `last_name`, `email`, `phone`, `address`, `city`, `region`, `postal_code`, `country`, `date_of_birth`, `gender`. Fields with any other key are ignored. Values are not normalized yet.
+- `data-form-id`, `data-form-name` and `data-form-provider` attributes on the form, when present and not empty, are used for `form.id`, `form.name` and `form.provider`. They win over the `id`/`name` attributes and the configured `provider`; `onBeforeEmit` can still override them.
+
+  > Some form tools set `data-form-id` themselves. On those forms, `form.id` is that value rather than the element's `id`.
 - `id`, `name`, `action` and `method` are read when the event fires. If an attribute is empty or missing by then (for example an AJAX form script clears `action`), the value saved when the form was detected is used.
 
 ## Decoration
 
-Detected forms get `data-conformalizer="<namespace>"`. `onBeforeDecorate` can return a different attribute map, or `false` to skip decoration. Only `data-*` attributes are applied, and existing attributes are never overwritten.
+Detected forms get `data-conformalizer="<namespace>"` and, unless the form already has one, `data-form-provider="<provider>"`. `onBeforeDecorate` can return a different attribute map, or `false` to skip decoration. Only `data-*` attributes are applied, and existing attributes are never overwritten.
+
+Use it with the `data-form-*` attributes to set form details without `onBeforeEmit`:
+
+```js
+onBeforeDecorate: function (form, attrs) {
+  var input = form.querySelector('[name="FormName"]');
+  if (input && input.value) { attrs['data-form-name'] = input.value; }
+  return attrs;
+}
+```
+
+Attributes are written once, when the form is detected, and are shared by every instance tracking that form. If several instances track the same form, the first one to detect it sets `data-form-provider`, and all of them report that provider. For values that change later, use `onBeforeEmit`.
 
 ## Manual emitting
 

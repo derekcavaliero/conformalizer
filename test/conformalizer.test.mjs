@@ -82,10 +82,26 @@ test('non-matching forms are ignored', () => {
   assert.equal(window.dataLayer.length, 1);
 });
 
-test('decoration: default attribute', () => {
+test('decoration: default attributes', () => {
   const { create, $ } = setup();
-  create();
+  create({ provider: 'hubspot' });
   assert.equal($('#contact').getAttribute('data-conformalizer'), 'dsc');
+  assert.equal($('#contact').getAttribute('data-form-provider'), 'hubspot');
+});
+
+test('decoration: an existing data-form-provider is kept and used', () => {
+  const { window, create, $ } = setup();
+  $('#contact').setAttribute('data-form-provider', 'markup');
+  create({ provider: 'configured' });
+  assert.equal($('#contact').getAttribute('data-form-provider'), 'markup');
+  assert.equal(window.dataLayer.at(-1).form.provider, 'markup');
+});
+
+test('decoration: the first instance to decorate a form sets its provider', () => {
+  const { window, create } = setup();
+  create({ namespace: 'a', provider: 'first' });
+  create({ namespace: 'b', provider: 'second' });
+  assert.deepEqual(Array.from(window.dataLayer, (p) => p.form.provider), ['first', 'first']);
 });
 
 test('decoration: drops non-data attrs and never overwrites existing ones', () => {
@@ -382,6 +398,43 @@ test('live form attributes win over the snapshot when changed', () => {
   $('#contact').setAttribute('action', '/changed');
   submit($('#contact'));
   assert.equal(window.dataLayer.at(-1).form.action, '/changed');
+});
+
+test('data-form-* attributes win over id, name and the configured provider', () => {
+  const { window, create, $, submit } = setup();
+  const form = $('#contact');
+  form.setAttribute('data-form-id', 'lead-1');
+  form.setAttribute('data-form-name', 'Estimate Request');
+  form.setAttribute('data-form-provider', 'hubspot');
+  create({ provider: 'configured' });
+  submit(form);
+  assert.equal(window.dataLayer.length, 2);
+  Array.from(window.dataLayer).forEach(({ form: meta }) => {
+    assert.deepEqual([meta.id, meta.name, meta.provider], ['lead-1', 'Estimate Request', 'hubspot']);
+  });
+});
+
+test('empty data-form-* attributes fall back to the usual values', () => {
+  const { window, create, $ } = setup();
+  ['id', 'name', 'provider'].forEach((name) => $('#contact').setAttribute(`data-form-${name}`, ''));
+  create({ provider: 'configured' });
+  const meta = window.dataLayer.at(-1).form;
+  assert.deepEqual([meta.id, meta.name, meta.provider], ['contact', 'contact', 'configured']);
+});
+
+test('data-form-* attributes from onBeforeDecorate apply from detect, and onBeforeEmit has the last word', () => {
+  const { window, create } = setup();
+  create({
+    onBeforeDecorate: (form, attrs) => {
+      attrs['data-form-name'] = 'Decorated';
+      attrs['data-form-provider'] = 'decorated';
+    },
+    onBeforeEmit: (event, form, payload) => {
+      payload.form.provider = 'callback';
+    },
+  });
+  const { event, form: meta } = window.dataLayer.at(-1);
+  assert.deepEqual([event, meta.name, meta.provider], ['dsc.form_detect', 'Decorated', 'callback']);
 });
 
 // --- scanning and per-event work -------------------------------------------
