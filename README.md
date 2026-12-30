@@ -84,13 +84,14 @@ If `onBeforeDecorate` or `onBeforeEmit` throws, the error is always logged with 
 - `form_impression` also includes the configured `impressionThreshold` and `impressionDuration` as `form.impression.threshold` (fraction, e.g. `0.5`) and `form.impression.duration` (milliseconds, e.g. `2000`). They're the settings, not measurements: an impression triggered early by an interaction reports the same values. Other events don't push `form.impression`, but GTM's data model keeps it after the impression, so later tags on the page can read it too.
 - Values are read with `FormData`. Only mapped fields are included, empty or whitespace-only values are skipped, repeated values (checkboxes, multi-selects) are comma-joined, and files are skipped.
 - `userData: true` fields go into `user_data`. Their output key must be one of: `first_name`, `last_name`, `email`, `phone`, `city`, `region`, `postal_code`, `country`, `date_of_birth`, `gender`. Fields with any other key are ignored. Values are not normalized yet.
-- `form.id`, `form.name` and `form.provider` use the first non-empty value, in this order (`onBeforeEmit` can still override them):
+- `form.id`, `form.name`, `form.provider` and `form.action` use the first non-empty value, in this order (`onBeforeEmit` can still override them):
 
   | Key | Order |
   | --- | --- |
   | `form.id` | `data-form-id`, `data-formid`, `id`, then `'(unknown)'` |
   | `form.name` | `data-form-name`, `name`, then an empty string |
   | `form.provider` | `data-form-provider`, then the configured `provider` |
+  | `form.action` | `data-form-action`, `action`, then an empty string |
 
   > Some form tools set `data-form-id` or `data-formid` themselves. On those forms, `form.id` is that value rather than the element's `id`.
 - `id`, `name`, `action` and `method` are read when the event fires. If an attribute is empty or missing by then (for example an AJAX form script clears `action`), the value saved when the form was detected is used.

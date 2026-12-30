@@ -448,12 +448,26 @@ test('form.name uses the name attribute when there is no data-form-name', () => 
   assert.equal(window.dataLayer.at(-1).form.name, 'quote');
 });
 
+test('form.action: data-form-action wins, and covers an action that is blank at detect time', () => {
+  const { window, create, $ } = setup();
+  const form = $('#contact');
+  form.setAttribute('action', '');
+  form.setAttribute('data-form-action', '/find/contact');
+  const c = create();
+  assert.equal(window.dataLayer.at(-1).event, 'dsc.form_detect');
+  assert.equal(window.dataLayer.at(-1).form.action, '/find/contact');
+  form.setAttribute('action', '/restored');
+  assert.equal(c.emit('start', form).form.action, '/find/contact');
+  form.removeAttribute('data-form-action');
+  assert.equal(c.emit('start', form).form.action, '/restored');
+});
+
 test('empty data-form-* attributes fall back to the usual values', () => {
   const { window, create, $ } = setup();
-  ['id', 'name', 'provider'].forEach((name) => $('#contact').setAttribute(`data-form-${name}`, ''));
+  ['id', 'name', 'provider', 'action'].forEach((name) => $('#contact').setAttribute(`data-form-${name}`, ''));
   create({ provider: 'configured' });
   const meta = window.dataLayer.at(-1).form;
-  assert.deepEqual([meta.id, meta.name, meta.provider], ['contact', 'contact', 'configured']);
+  assert.deepEqual([meta.id, meta.name, meta.provider, meta.action], ['contact', 'contact', 'configured', '/thanks']);
 });
 
 test('data-form-* attributes from onBeforeDecorate apply from detect, and onBeforeEmit has the last word', () => {

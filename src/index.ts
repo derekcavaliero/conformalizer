@@ -416,7 +416,7 @@ class Conformalizer
    * Builds the form part of a payload: form metadata and `field_values`, plus
    * `user_data` for the events that carry it (see USER_DATA_EVENTS) and the
    * configured impression thresholds for `form_impression`. `id`,
-   * `name` and `provider` can be set with `data-form-*` attributes (`id` also
+   * `name`, `provider` and `action` can be set with `data-form-*` attributes (`id` also
    * with `data-formid`, which some form tools use).
    */
   #formMeta(type: EventType, form: HTMLFormElement): PayloadBody
@@ -439,7 +439,7 @@ class Conformalizer
       id: data('id') || form.getAttribute('data-formid') || attr('id') || UNKNOWN_ID,
       name: data('name') || attr('name'),
       provider: data('provider') || config.provider,
-      action: attr('action'),
+      action: data('action') || attr('action'),
       method: (attr('method') || 'get').toLowerCase(),
       field_values,
     };
