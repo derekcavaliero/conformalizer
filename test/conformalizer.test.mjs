@@ -45,7 +45,9 @@ function setup(html = FORM, { beforeLoad } = {}) {
     form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
   const focus = (el) => el.dispatchEvent(new window.FocusEvent('focusin', { bubbles: true }));
   const tick = () => new Promise((r) => setTimeout(r, 0));
-  return { window, create, events, $, submit, focus, tick };
+  // Longer than the library's 100ms scan delay.
+  const scanned = () => new Promise((r) => setTimeout(r, 150));
+  return { window, create, events, $, submit, focus, tick, scanned };
 }
 
 test('detect fires once for matching forms on initial scan', () => {
@@ -55,20 +57,20 @@ test('detect fires once for matching forms on initial scan', () => {
 });
 
 test('detect fires for forms injected later', async () => {
-  const { window, create, events, tick } = setup('');
+  const { window, create, events, scanned } = setup('');
   create();
   assert.deepEqual(events(), []);
   window.document.body.innerHTML = FORM;
-  await tick();
+  await scanned();
   assert.deepEqual(events(), ['dsc.form_detect']);
 });
 
 test('detect fires when fields are injected into an existing form', async () => {
-  const { window, create, events, $, tick } = setup('<form id="late"><input name="Email"></form>');
+  const { create, events, $, scanned } = setup('<form id="late"><input name="Email"></form>');
   create();
   assert.deepEqual(events(), []);
   $('#late').insertAdjacentHTML('beforeend', '<input name="PhoneNumber">');
-  await tick();
+  await scanned();
   assert.deepEqual(events(), ['dsc.form_detect']);
 });
 
@@ -150,6 +152,35 @@ test('submit payload shape', () => {
   });
 });
 
+test('only context and submit carry field_values and user_data', () => {
+  const { window, create, $, submit, focus } = setup(FORM, {
+    beforeLoad(window) {
+      window.IntersectionObserver = class {
+        /**
+         * No-op: the impression is triggered by interaction instead.
+         */
+        observe() {}
+
+        /**
+         * No-op.
+         */
+        unobserve() {}
+      };
+    },
+  });
+  create({ emits: ['impression', 'start', 'context', 'submit'] });
+  focus($('[name=Email]'));
+  submit($('#contact'));
+  const carried = Array.from(window.dataLayer, (p) => [p.event, 'field_values' in p.form, 'user_data' in p].join(' '));
+  assert.deepEqual(carried, [
+    'dsc.form_detect false false',
+    'dsc.form_impression false false',
+    'dsc.form_start false false',
+    'dsc.form_context true true',
+    'dsc.form_submit true true',
+  ]);
+});
+
 test('invalid userData keys are ignored', () => {
   const { window, create, $, submit } = setup();
   create({ fields: [{ key: 'Email', as: 'mail', userData: true }] });
@@ -218,6 +249,17 @@ test('manual emit merges extra', () => {
   assert.equal(payload.form.id, 'contact');
 });
 
+test('manual emit accepts only the known event types', () => {
+  const { create, events, $ } = setup();
+  const c = create();
+  const form = $('#contact');
+  assert.equal(c.emit('success', form), false);
+  assert.deepEqual(events(), ['dsc.form_detect']);
+  ['detect', 'impression', 'start', 'input_change', 'context', 'submit'].forEach((type) => {
+    assert.equal(c.emit(type, form).event, `dsc.form_${type}`);
+  });
+});
+
 test('custom dataLayer name', () => {
   const { window, create, events } = setup();
   create({ dataLayer: 'customLayer' });
@@ -226,13 +268,13 @@ test('custom dataLayer name', () => {
 });
 
 test('destroy stops all events', async () => {
-  const { window, create, events, $, submit, focus, tick } = setup();
+  const { window, create, events, $, submit, focus, scanned } = setup();
   const c = create({ emits: ['start', 'submit', 'context'] });
   c.destroy();
   focus($('[name=Email]'));
   submit($('#contact'));
   window.document.body.insertAdjacentHTML('beforeend', FORM.replace('contact', 'contact2'));
-  await tick();
+  await scanned();
   assert.deepEqual(events(), ['dsc.form_detect']);
 });
 
@@ -297,6 +339,125 @@ test('live form attributes win over the snapshot when changed', () => {
   $('#contact').setAttribute('action', '/changed');
   submit($('#contact'));
   assert.equal(window.dataLayer.at(-1).form.action, '/changed');
+});
+
+// --- scanning and per-event work -------------------------------------------
+
+/**
+ * Counts reads of `document.forms`, which happen once per scan.
+ */
+function countScans(window) {
+  const forms = window.document.forms;
+  const counter = { scans: 0 };
+  Object.defineProperty(window.document, 'forms', {
+    configurable: true,
+    get() {
+      counter.scans++;
+      return forms;
+    },
+  });
+  return counter;
+}
+
+test('a burst of insertions causes a single scan', async () => {
+  const { window, create, tick, scanned } = setup();
+  create();
+  const counter = countScans(window);
+  for (let i = 0; i < 10; i++) {
+    window.document.body.appendChild(window.document.createElement('span'));
+    await tick();
+  }
+  await scanned();
+  assert.equal(counter.scans, 1);
+});
+
+test('text-only updates do not cause a scan', async () => {
+  const { window, create, scanned } = setup(`${FORM}<span id="clock">0</span>`);
+  create();
+  const counter = countScans(window);
+  window.document.querySelector('#clock').textContent = '1';
+  await scanned();
+  assert.equal(counter.scans, 0);
+});
+
+test('constant insertions do not postpone detection', async () => {
+  const { window, create, events } = setup('');
+  create();
+  window.document.body.insertAdjacentHTML('beforeend', FORM);
+  const interval = setInterval(() => {
+    window.document.body.appendChild(window.document.createElement('span'));
+  }, 10);
+  await new Promise((r) => setTimeout(r, 200));
+  clearInterval(interval);
+  assert.deepEqual(events(), ['dsc.form_detect']);
+});
+
+test('destroy cancels a pending scan', async () => {
+  const { window, create, events, tick, scanned } = setup('');
+  const c = create();
+  window.document.body.innerHTML = FORM;
+  await tick(); // the observer has reported, the scan is pending
+  c.destroy();
+  await scanned();
+  assert.deepEqual(events(), []);
+});
+
+test('a selector that also matches other elements only detects forms', () => {
+  const { window, create, $ } = setup('<div class="lead"></div><form class="lead"></form>');
+  create({ selector: '.lead' });
+  assert.equal(window.dataLayer.length, 1);
+  assert.equal($('div').hasAttribute('data-conformalizer'), false);
+});
+
+test('a detected form stays tracked after it stops matching', () => {
+  const { create, events, $, submit } = setup();
+  create();
+  $('[name=Email]').remove();
+  submit($('#contact'));
+  assert.deepEqual(events(), ['dsc.form_detect', 'dsc.form_submit']);
+});
+
+test('FormData is not built when no fields are mapped', () => {
+  let built = 0;
+  const { create, $, submit } = setup(FORM, {
+    beforeLoad(window) {
+      window.FormData = class extends window.FormData {
+        /**
+         * Counts each FormData built.
+         */
+        constructor(form) {
+          super(form);
+          built++;
+        }
+      };
+    },
+  });
+  create({ fields: [] });
+  submit($('#contact'));
+  assert.equal(built, 0);
+  create({ emits: ['submit'] });
+  assert.equal(built, 0); // detect carries no field data
+  submit($('#contact'));
+  assert.equal(built, 1); // the counter works
+});
+
+test('fields named like Object.prototype members are handled as plain names', () => {
+  const { window, create, $, submit } = setup(
+    '<form><input name="constructor" value="x"><input name="toString" value="y"></form>',
+  );
+  create({ selector: 'form', fields: [{ key: 'toString', as: 'valueOf' }] });
+  submit($('form'));
+  const values = window.dataLayer.at(-1).form.field_values;
+  assert.deepEqual(Object.entries(values).map((entry) => entry.join('=')), ['valueOf=y']);
+});
+
+test('destroy detaches direct-mode listeners', () => {
+  const { create, events, $, submit, focus } = setup();
+  const c = create({ mode: 'direct' });
+  c.destroy();
+  focus($('[name=Email]'));
+  submit($('#contact'));
+  assert.deepEqual(events(), ['dsc.form_detect']);
 });
 
 // --- form_impression -------------------------------------------------------

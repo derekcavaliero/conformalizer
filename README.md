@@ -1,6 +1,6 @@
 # conformalizer
 
-A tiny (~1.6 KB gzipped), dependency-free library that normalizes form interactions into consistent `dataLayer` events. It's built to be dropped into a GTM Custom HTML tag as a dataLayer adapter.
+A tiny (~2.3 KB gzipped), dependency-free library that normalizes form interactions into consistent `dataLayer` events. It's built to be dropped into a GTM Custom HTML tag as a dataLayer adapter.
 
 ## Install (GTM Custom HTML)
 
@@ -46,6 +46,8 @@ You can create multiple instances, for example one per form provider or markup p
 ## Events
 
 - **`form_detect`** fires once per form per instance: on the initial scan, when a `MutationObserver` sees a matching form appear (including when fields are injected into an existing form and it starts matching a `:has()` selector), or on the first interaction with a form that hasn't been seen yet.
+  - DOM insertions are batched into one scan at most every 100 ms, so `form_detect` can lag an injected form by about that long. In `direct` mode, listeners are attached at the same moment.
+  - Once detected, a form stays tracked even if it stops matching `selector` (for example, a multi-step form that swaps its fields).
 - **`form_impression`** fires once per form, when the form stays at least `impressionThreshold` visible for `impressionDuration` ms without interruption.
   - The timer resets if the form drops below the threshold, and resets while the tab is hidden.
   - A form taller than the screen also counts as visible when its visible part spans `impressionThreshold` of the viewport's **height**. Height is used instead of area because forms are usually much narrower than the viewport.
@@ -76,6 +78,7 @@ You can create multiple instances, for example one per form provider or markup p
 ```
 
 - `gtm.element` is the form element, so GTM's built-in Form variables (Form ID, Form Classes, Form Element, etc.) work with Conformalizer events. It's a DOM reference, not plain data: don't send it to tags as a value.
+- `form.field_values` and `user_data` are only included on `form_context` and `form_submit`. Every other event carries form metadata only. In `onBeforeEmit`, check the event type before reading them.
 - Values are read with `FormData`. Only mapped fields are included, empty or whitespace-only values are skipped, repeated values (checkboxes, multi-selects) are comma-joined, and files are skipped.
 - `userData: true` fields go into `user_data`. Their output key must be one of: `first_name`, `last_name`, `email`, `phone`, `address`, `city`, `region`, `postal_code`, `country`, `date_of_birth`, `gender`. Fields with any other key are ignored. Values are not normalized yet.
 - `id`, `name`, `action` and `method` are read when the event fires. If an attribute is empty or missing by then (for example an AJAX form script clears `action`), the value saved when the form was detected is used.
@@ -92,6 +95,8 @@ c.emit('submit', formEl, { lead_id: 42 }); // `extra` is shallow-merged into the
 c.destroy();                               // removes listeners and the observer
 Conformalizer.version;
 ```
+
+`emit()` accepts only `'detect'`, `'impression'`, `'start'`, `'input_change'`, `'context'` and `'submit'`. `input_change` is reserved for a future version: you can emit it manually, but it never fires automatically and has no effect in `emits`. Any other type is ignored and returns `false` (logged when `debug` is on). It also returns `false` when `onBeforeEmit` cancels the event; otherwise it returns the payload.
 
 ## Development
 

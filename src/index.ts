@@ -2,11 +2,11 @@ import type {
   ConformalizerConfig,
   DecorateAttrs,
   EmitExtra,
-  EventName,
   EventType,
   ExtractedFields,
   FieldConfig,
   FieldValues,
+  FormMeta,
   FormSnapshot,
   Listener,
   Payload,
@@ -35,6 +35,15 @@ const CONTROLS = 'input,select,textarea';
 
 const SNAPSHOT_ATTRS = ['id', 'name', 'action', 'method'];
 
+const EVENT_TYPES: readonly EventType[] = ['detect', 'impression', 'start', 'input_change', 'context', 'submit'];
+
+// The only events that carry `form.field_values` and `user_data`.
+const DATA_EVENTS: readonly EventType[] = ['context', 'submit'];
+
+// Milliseconds to wait after a DOM insertion before scanning for new forms, so
+// bursts of insertions share one scan.
+const SCAN_DELAY = 100;
+
 /**
  * Converts a field key to snake_case.
  * `PhoneNumber` -> `phone_number`, `Project Type` -> `project_type`.
@@ -58,7 +67,8 @@ class Conformalizer
   #detected = new WeakSet<HTMLFormElement>();
   #snapshots = new WeakMap<HTMLFormElement, FormSnapshot>(); // attributes at detect time, for scripts that strip them later
   #observer: MutationObserver | null = null;
-  #directForms = new Set<HTMLFormElement>(); // forms with direct-mode listeners, so destroy() can detach them
+  #scanTimer: Timer | null = null; // pending scan
+  #directForms = new Set<WeakRef<HTMLFormElement>>(); // forms with direct-mode listeners, so destroy() can detach them
 
   // form_start.
   #touched = new WeakMap<HTMLFormElement, TouchedFields>();
@@ -154,21 +164,28 @@ class Conformalizer
 
   /**
    * Manually emit an event for a form, using this instance's config.
-   * `extra` is shallow-merged into the payload before `onBeforeEmit`.
+   * `extra` is shallow-merged into the payload before `onBeforeEmit`. Returns
+   * the payload, or `false` if the type is invalid or the emit was cancelled.
    */
-  emit(type: EventName, form: HTMLFormElement, extra?: EmitExtra): Payload | false
+  emit(type: EventType, form: HTMLFormElement, extra?: EmitExtra): Payload | false
   {
+    // Callers are often plain JS (GTM tags), where the types aren't enforced.
+    if (!EVENT_TYPES.includes(type)) {
+      this.#log('Invalid event type, emit ignored:', type);
+      return false;
+    }
+
     const config = this.#config;
 
     let payload: Payload = {
       event: `${config.namespace}.form_${type}`,
       'gtm.element': form,
-      ...this.#formMeta(form),
+      ...this.#formMeta(type, form),
       ...extra,
     } as Payload;
 
     if (config.onBeforeEmit) {
-      const result = config.onBeforeEmit(type as EventType, form, payload);
+      const result = config.onBeforeEmit(type, form, payload);
 
       if (result === false) {
         this.#log('Emit cancelled by onBeforeEmit:', payload.event);
@@ -197,7 +214,13 @@ class Conformalizer
     document.removeEventListener('DOMContentLoaded', this.#init);
     document.removeEventListener('visibilitychange', this.#onVisibility);
     this.#detach(document);
-    this.#directForms.forEach((form) => this.#detach(form));
+    this.#directForms.forEach((ref) => {
+      const form = ref.deref();
+
+      if (form) {
+        this.#detach(form);
+      }
+    });
 
     // 2. Observers.
     this.#observer?.disconnect();
@@ -206,6 +229,8 @@ class Conformalizer
     this.#io = null;
 
     // 3. Pending timers.
+    clearTimeout(this.#scanTimer ?? undefined);
+    this.#scanTimer = null;
     this.#timers.forEach((timer) => clearTimeout(timer));
     this.#timers.clear();
 
@@ -226,17 +251,19 @@ class Conformalizer
    */
   static getFields(form: HTMLFormElement, fieldConfig: FieldConfig[]): ExtractedFields
   {
-    const map: Record<string, FieldConfig> = {};
-
-    fieldConfig.forEach((field) => {
-      map[field.key] = field;
-    });
-
     const fieldValues: FieldValues = {};
     const userData: Record<string, string> = {};
 
+    // Building FormData walks the whole form and fires a `formdata` event on
+    // it, so skip it when there is nothing to read.
+    if (!fieldConfig.length) {
+      return { field_values: fieldValues, user_data: userData as UserData };
+    }
+
+    const map = new Map(fieldConfig.map((field) => [field.key, field]));
+
     for (const [key, value] of new FormData(form)) {
-      const field = map[key];
+      const field = map.get(key);
 
       if (!field || typeof value !== 'string') {
         continue;
@@ -254,7 +281,7 @@ class Conformalizer
       }
 
       const target = field.userData ? userData : fieldValues;
-      target[name] = target[name] === undefined ? value : `${target[name]},${value}`;
+      target[name] = Object.hasOwn(target, name) ? `${target[name]},${value}` : value;
     }
 
     return { field_values: fieldValues, user_data: userData as UserData };
@@ -268,10 +295,17 @@ class Conformalizer
     this.#scan();
 
     this.#observer = new MutationObserver((mutations) => {
+      // A pending scan will cover these too. It isn't postponed, so a
+      // constantly changing page can't hold off detection.
+      if (this.#scanTimer !== null) {
+        return;
+      }
+
       // Rescan rather than inspect added nodes: a `:has()` selector can start
       // matching an existing form when fields are injected into it later.
-      if (mutations.some((m) => m.addedNodes.length)) {
-        this.#scan();
+      // Text-only changes are ignored.
+      if (mutations.some((m) => Array.from(m.addedNodes).some((node) => node.nodeType === 1))) {
+        this.#scanTimer = setTimeout(() => this.#scan(), SCAN_DELAY);
       }
     });
 
@@ -279,11 +313,19 @@ class Conformalizer
   };
 
   /**
-   * Detects every form in the document that matches the selector.
+   * Detects every form in the document that matches the selector. Only forms
+   * that haven't been detected yet are tested.
    */
   #scan(): void
   {
-    document.querySelectorAll<HTMLFormElement>(this.#config.selector).forEach((form) => this.#detect(form));
+    this.#scanTimer = null;
+
+    // Copied because `document.forms` is live and callbacks may change the DOM.
+    Array.from(document.forms).forEach((form) => {
+      if (!this.#detected.has(form) && form.matches(this.#config.selector)) {
+        this.#detect(form);
+      }
+    });
   }
 
   /**
@@ -311,7 +353,7 @@ class Conformalizer
 
     if (this.#config.mode === 'direct') {
       this.#attach(form);
-      this.#directForms.add(form);
+      this.#directForms.add(new WeakRef(form));
     }
 
     this.emit('detect', form);
@@ -348,10 +390,10 @@ class Conformalizer
   }
 
   /**
-   * Builds everything in the payload except `event`: form metadata,
-   * `field_values` and `user_data`.
+   * Builds the form part of a payload: form metadata, plus `field_values` and
+   * `user_data` for the events that carry them (see DATA_EVENTS).
    */
-  #formMeta(form: HTMLFormElement): PayloadBody
+  #formMeta(type: EventType, form: HTMLFormElement): PayloadBody
   {
     const config = this.#config;
     const snapshot = this.#snapshots.get(form);
@@ -361,24 +403,27 @@ class Conformalizer
     // removed or emptied since (e.g. AJAX form scripts clearing `action`).
     const attr = (name: string) => form.getAttribute(name) || snapshot?.[name] || '';
 
+    const meta: FormMeta = {
+      id: attr('id'),
+      name: attr('name'),
+      provider: config.provider,
+      action: attr('action'),
+      method: (attr('method') || 'get').toLowerCase(),
+    };
+
+    if (!DATA_EVENTS.includes(type)) {
+      return { form: meta };
+    }
+
     const { field_values, user_data } = Conformalizer.getFields(form, config.fields);
 
-    return {
-      form: {
-        id: attr('id'),
-        name: attr('name'),
-        provider: config.provider,
-        action: attr('action'),
-        method: (attr('method') || 'get').toLowerCase(),
-        field_values,
-      },
-      user_data,
-    };
+    return { form: { ...meta, field_values }, user_data };
   }
 
   /**
    * Resolves the tracked form for an event (detecting it if needed), or null
-   * if it doesn't match the selector.
+   * if it doesn't match the selector. Once detected, a form stays tracked even
+   * if it stops matching (e.g. a multi-step form that swaps its fields).
    */
   #formFor(e: Event): HTMLFormElement | null
   {
@@ -389,11 +434,17 @@ class Conformalizer
       ? target as unknown as HTMLFormElement
       : target?.form || target?.closest?.('form');
 
-    if (!form || !form.matches(this.#config.selector)) {
+    if (!form) {
       return null;
     }
 
-    this.#detect(form);
+    if (!this.#detected.has(form)) {
+      if (!form.matches(this.#config.selector)) {
+        return null;
+      }
+
+      this.#detect(form);
+    }
 
     return form;
   }
@@ -589,7 +640,6 @@ export type {
   DecorateAttrs,
   EmitExtra,
   EmitType,
-  EventName,
   EventType,
   ExtractedFields,
   FieldConfig,

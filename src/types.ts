@@ -14,10 +14,9 @@ export type UserDataKey =
 // Events that can be opted into via `emits`. `detect` always fires.
 export type EmitType = 'impression' | 'start' | 'submit' | 'context';
 
-export type EventType = 'detect' | EmitType;
-
-// Manual `emit()` also accepts custom event names (`<namespace>.form_<name>`).
-export type EventName = EventType | (string & {});
+// `input_change` is reserved for a future version: it can be emitted manually,
+// but nothing fires it automatically yet, so it isn't an EmitType.
+export type EventType = 'detect' | 'input_change' | EmitType;
 
 export type Mode = 'delegate' | 'direct';
 
@@ -54,14 +53,14 @@ export interface FormMeta {
   provider: string;
   action: string;
   method: string;
-  field_values: FieldValues;
+  field_values?: FieldValues; // `context` and `submit` only
 }
 
 // Everything in a payload except `event`, built from the form. Defined
 // explicitly: `Omit<Payload, 'event'>` would collapse to the index signature.
 export interface PayloadBody {
   form: FormMeta;
-  user_data: UserData;
+  user_data?: UserData; // `context` and `submit` only
 }
 
 export interface Payload extends PayloadBody {
