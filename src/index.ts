@@ -57,6 +57,12 @@ class Conformalizer
   /** Forms with direct-mode listeners, so destroy() can detach them. */
   #directForms = new Set<HTMLFormElement>();
   #observer: MutationObserver | null = null;
+  /** Impression tracking (only when `emits` includes 'impression'). */
+  #io: IntersectionObserver | null = null;
+  #impressed = new WeakSet<HTMLFormElement>();
+  /** Forms currently counted as visible, and their pending impression timers. */
+  #inView = new Set<HTMLFormElement>();
+  #timers = new Map<HTMLFormElement, ReturnType<typeof setTimeout>>();
 
   constructor(config: ConformalizerConfig)
   {
@@ -71,6 +77,8 @@ class Conformalizer
       provider: 'custom',
       fields: [],
       startThreshold: 1,
+      impressionThreshold: 0.5,
+      impressionDuration: 2000,
       dataLayer: 'dataLayer',
       debug: false,
       onBeforeDecorate: null,
@@ -92,6 +100,15 @@ class Conformalizer
     if (emits.includes('context')) this.#listeners.push(['submit', this.#onContext, true]);
 
     if (this.#config.mode === 'delegate') this.#attach(document);
+
+    if (emits.includes('impression') && typeof IntersectionObserver !== 'undefined') {
+      // Fine-grained steps so tall forms keep reporting while scrolling, which
+      // lets the viewport-coverage rule be evaluated.
+      const steps = [this.#config.impressionThreshold];
+      for (let i = 0; i <= 20; i++) steps.push(i / 20);
+      this.#io = new IntersectionObserver(this.#onIntersect, { threshold: steps });
+      document.addEventListener('visibilitychange', this.#onVisibility);
+    }
 
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', this.#init);
@@ -138,6 +155,13 @@ class Conformalizer
     this.#detach(document);
     this.#directForms.forEach((form) => this.#detach(form));
     this.#directForms.clear();
+    this.#io?.disconnect();
+    this.#io = null;
+    document.removeEventListener('visibilitychange', this.#onVisibility);
+    this.#timers.forEach((timer) => clearTimeout(timer));
+    this.#timers.clear();
+    this.#inView.clear();
+    this.#impressed = new WeakSet();
     this.#detected = new WeakSet();
     this.#touched = new WeakMap();
     this.#started = new WeakSet();
@@ -233,6 +257,68 @@ class Conformalizer
     }
 
     this.emit('detect', form);
+
+    this.#io?.observe(form);
+  }
+
+  /**
+   * Visible = at least `impressionThreshold` of the form, or (for forms taller
+   * than the screen) its visible part spans that fraction of the viewport's
+   * height. Height, not area: forms are usually much narrower than the viewport.
+   */
+  #isVisible(entry: IntersectionObserverEntry): boolean
+  {
+    if (!entry.isIntersecting) return false;
+    const t = this.#config.impressionThreshold;
+    const viewportHeight = entry.rootBounds?.height || innerHeight; // rootBounds is null in cross-origin iframes
+    return entry.intersectionRatio >= t || entry.intersectionRect.height / viewportHeight >= t;
+  }
+
+  #onIntersect = (entries: IntersectionObserverEntry[]): void =>
+  {
+    entries.forEach((entry) => {
+      const form = entry.target as HTMLFormElement;
+      if (this.#isVisible(entry)) {
+        this.#inView.add(form);
+        this.#startTimer(form);
+      } else {
+        this.#inView.delete(form);
+        this.#stopTimer(form);
+      }
+    });
+  };
+
+  /** Hidden tabs don't count: reset timers, restart them for forms still in view. */
+  #onVisibility = (): void =>
+  {
+    if (document.visibilityState === 'hidden') {
+      this.#inView.forEach((form) => this.#stopTimer(form));
+    } else {
+      this.#inView.forEach((form) => this.#startTimer(form));
+    }
+  };
+
+  #startTimer(form: HTMLFormElement): void
+  {
+    if (this.#timers.has(form) || document.visibilityState === 'hidden') return;
+    this.#timers.set(form, setTimeout(() => this.#impress(form), this.#config.impressionDuration));
+  }
+
+  #stopTimer(form: HTMLFormElement): void
+  {
+    clearTimeout(this.#timers.get(form));
+    this.#timers.delete(form);
+  }
+
+  /** Fire `form_impression` once per form (also called early, ahead of interactions). */
+  #impress(form: HTMLFormElement): void
+  {
+    if (!this.#io || this.#impressed.has(form)) return;
+    this.#impressed.add(form);
+    this.#stopTimer(form);
+    this.#inView.delete(form);
+    this.#io.unobserve(form);
+    this.emit('impression', form);
   }
 
   /**
@@ -279,6 +365,9 @@ class Conformalizer
     const control = e.target as HTMLInputElement;
     if (!control.matches(CONTROLS)) return;
 
+    // Interacting proves the form was seen.
+    this.#impress(form);
+
     let touched = this.#touched.get(form);
     if (!touched) this.#touched.set(form, (touched = new Set()));
     touched.add(control.name || control);
@@ -293,13 +382,17 @@ class Conformalizer
   #onSubmit = (e: Event): void =>
   {
     const form = this.#formFor(e);
-    if (form) this.emit('submit', form);
+    if (!form) return;
+    this.#impress(form);
+    this.emit('submit', form);
   };
 
   #onContext = (e: Event): void =>
   {
     const form = this.#formFor(e);
-    if (form) this.emit('context', form);
+    if (!form) return;
+    this.#impress(form);
+    this.emit('context', form);
   };
 
   #attach(target: EventTarget): void

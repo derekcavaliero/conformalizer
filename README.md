@@ -32,10 +32,12 @@ You can create multiple instances, for example one per form provider or markup p
 | `selector` | **required** | CSS selector a form must match. |
 | `namespace` | `'dsc'` | Event prefix: `<namespace>.form_<type>`. |
 | `mode` | `'delegate'` | `'delegate'` attaches listeners to `document`. `'direct'` attaches them to each detected form; use it when site scripts call `stopPropagation()`. |
-| `emits` | `['start', 'submit']` | Any of `'start'`, `'submit'`, `'context'`. `detect` always fires. |
+| `emits` | `['start', 'submit']` | Any of `'impression'`, `'start'`, `'submit'`, `'context'`. `detect` always fires. |
 | `provider` | `'custom'` | A label written to `form.provider`. |
 | `fields` | `[]` | `{ key, as?, userData? }`. `key` is the field's `name` attribute. `as` renames it in the output (default: `snake_case(key)`). |
 | `startThreshold` | `1` | Number of distinct fields a user must interact with before `form_start` fires. |
+| `impressionThreshold` | `0.5` | Fraction (0–1) of the form, or of the viewport's height for tall forms, that must be visible for `form_impression`. |
+| `impressionDuration` | `2000` | Milliseconds the form must stay visible, without interruption, for `form_impression`. |
 | `dataLayer` | `'dataLayer'` | Name of the global dataLayer array. |
 | `debug` | `false` | Log payloads to the console. |
 | `onBeforeDecorate` | `null` | `(form, attrs) => attrs \| false`. |
@@ -44,6 +46,11 @@ You can create multiple instances, for example one per form provider or markup p
 ## Events
 
 - **`form_detect`** fires once per form per instance: on the initial scan, when a `MutationObserver` sees a matching form appear (including when fields are injected into an existing form and it starts matching a `:has()` selector), or on the first interaction with a form that hasn't been seen yet.
+- **`form_impression`** fires once per form, when the form stays at least `impressionThreshold` visible for `impressionDuration` ms without interruption.
+  - The timer resets if the form drops below the threshold, and resets while the tab is hidden.
+  - A form taller than the screen also counts as visible when its visible part spans `impressionThreshold` of the viewport's **height**. Height is used instead of area because forms are usually much narrower than the viewport.
+  - If the user interacts with or submits the form first, `form_impression` fires immediately before that event, so a start or submit is never recorded without an impression.
+  - It uses `IntersectionObserver`, and does nothing where that isn't available.
 - **`form_start`** fires once per form, after `startThreshold` distinct fields receive `focusin` or `input`.
 - **`form_submit`** fires on the native `submit` event, in the bubble phase.
 - **`form_context`** fires on `submit` in the **capture phase**, before the site's own submit handlers run. Use it to *enrich* sites that already push their own submit events without context: GTM's data model merges `form` and `user_data`, so tags triggered by the site's later event can read them.

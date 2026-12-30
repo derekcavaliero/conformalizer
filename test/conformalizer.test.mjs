@@ -28,9 +28,10 @@ const FIELDS = [
   { key: 'FirstName', userData: true },
 ];
 
-function setup(html = FORM) {
+function setup(html = FORM, { beforeLoad } = {}) {
   const window = new Window({ url: 'https://example.com' });
   window.document.body.innerHTML = html;
+  beforeLoad?.(window);
   window.eval(BUILD);
   const create = (config = {}) =>
     new window.Conformalizer({ selector: SELECTOR, fields: FIELDS, ...config });
@@ -291,4 +292,208 @@ test('live form attributes win over the snapshot when changed', () => {
   $('#contact').setAttribute('action', '/changed');
   submit($('#contact'));
   assert.equal(window.dataLayer.at(-1).form.action, '/changed');
+});
+
+
+// --- form_impression -------------------------------------------------------
+
+/**
+ * happy-dom's IntersectionObserver never reports, so a fake replaces it.
+ * `show(form, ratio, { span })` reports an entry; `span` is the fraction of
+ * the 1000px viewport height the visible part of the form covers.
+ */
+function setupImpression(html = FORM) {
+  const observers = [];
+  class FakeIO {
+    constructor(callback, options) {
+      this.callback = callback;
+      this.options = options;
+      this.targets = new Set();
+      observers.push(this);
+    }
+    observe(t) { this.targets.add(t); }
+    unobserve(t) { this.targets.delete(t); }
+    disconnect() { this.targets.clear(); }
+  }
+  let hidden = false;
+  const ctx = setup(html, {
+    beforeLoad(window) {
+      window.IntersectionObserver = FakeIO;
+      Object.defineProperty(window.document, 'visibilityState', {
+        configurable: true,
+        get: () => (hidden ? 'hidden' : 'visible'),
+      });
+    },
+  });
+  const show = (form, ratio, { span = ratio * 0.1 } = {}) => {
+    observers.forEach((io) => {
+      if (!io.targets.has(form)) return;
+      io.callback([{
+        target: form,
+        isIntersecting: ratio > 0 || span > 0,
+        intersectionRatio: ratio,
+        // Narrow form (300px of a 2000px-wide viewport), like a real sidebar/column layout.
+        intersectionRect: { width: 300, height: 1000 * span },
+        rootBounds: { width: 2000, height: 1000 },
+      }], io);
+    });
+  };
+  const setHidden = (value) => {
+    hidden = value;
+    ctx.window.document.dispatchEvent(new ctx.window.Event('visibilitychange'));
+  };
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const impressions = () => ctx.events().filter((e) => e.endsWith('form_impression')).length;
+  return { ...ctx, observers, show, setHidden, sleep, impressions };
+}
+
+const IMP = { emits: ['impression', 'start', 'submit'], impressionDuration: 30 };
+
+test('impression fires after the duration at or above the threshold', async () => {
+  const { create, $, show, sleep, impressions, events } = setupImpression();
+  create(IMP);
+  show($('#contact'), 0.6);
+  await sleep(10);
+  assert.equal(impressions(), 0);
+  await sleep(40);
+  assert.deepEqual(events(), ['dsc.form_detect', 'dsc.form_impression']);
+});
+
+test('impression does not fire below the threshold', async () => {
+  const { create, $, show, sleep, impressions } = setupImpression();
+  create(IMP);
+  show($('#contact'), 0.4);
+  await sleep(50);
+  assert.equal(impressions(), 0);
+});
+
+test('impression timer resets when the form leaves view (continuous)', async () => {
+  const { create, $, show, sleep, impressions } = setupImpression();
+  create(IMP);
+  const form = $('#contact');
+  show(form, 0.6);
+  await sleep(20);
+  show(form, 0.2); // dropped below threshold
+  show(form, 0.6); // back in view: timer restarts
+  await sleep(20);
+  assert.equal(impressions(), 0); // 40ms total, but never 30ms continuous
+  await sleep(25);
+  assert.equal(impressions(), 1);
+});
+
+test('tall narrow forms fire via viewport height coverage', async () => {
+  const { create, $, show, sleep, impressions } = setupImpression();
+  create(IMP);
+  // 30% of the form, 15% of the viewport's area, but 80% of its height.
+  show($('#contact'), 0.3, { span: 0.8 });
+  await sleep(50);
+  assert.equal(impressions(), 1);
+});
+
+test('impression fires once per form and stops observing it', async () => {
+  const { create, $, show, sleep, impressions, observers } = setupImpression();
+  create(IMP);
+  const form = $('#contact');
+  show(form, 0.6);
+  await sleep(50);
+  assert.equal(observers[0].targets.has(form), false);
+  show(form, 0.6); // no longer observed, ignored
+  await sleep(50);
+  assert.equal(impressions(), 1);
+});
+
+test('a hidden tab resets the timer, which restarts when visible', async () => {
+  const { create, $, show, sleep, impressions, setHidden } = setupImpression();
+  create(IMP);
+  show($('#contact'), 0.6);
+  await sleep(20);
+  setHidden(true);
+  await sleep(40);
+  assert.equal(impressions(), 0);
+  setHidden(false);
+  await sleep(10);
+  assert.equal(impressions(), 0); // restarted, not resumed
+  await sleep(30);
+  assert.equal(impressions(), 1);
+});
+
+test('forms coming into view while the tab is hidden wait for it to be visible', async () => {
+  const { create, $, show, sleep, impressions, setHidden } = setupImpression();
+  create(IMP);
+  setHidden(true);
+  show($('#contact'), 0.6);
+  await sleep(50);
+  assert.equal(impressions(), 0);
+  setHidden(false);
+  await sleep(50);
+  assert.equal(impressions(), 1);
+});
+
+test('interaction before the timer fires impression immediately before start', async () => {
+  const { create, $, focus, show, sleep, events } = setupImpression();
+  create({ ...IMP, startThreshold: 2 });
+  show($('#contact'), 0.6);
+  focus($('[name=Email]')); // below startThreshold, still proves it was seen
+  focus($('[name=PhoneNumber]'));
+  await sleep(50);
+  assert.deepEqual(events(), ['dsc.form_detect', 'dsc.form_impression', 'dsc.form_start']);
+});
+
+test('submit before the timer fires impression first, once', async () => {
+  const { create, $, submit, sleep, events } = setupImpression();
+  create({ ...IMP, emits: ['impression', 'submit', 'context'] });
+  submit($('#contact'));
+  submit($('#contact'));
+  await sleep(50);
+  assert.deepEqual(events(), [
+    'dsc.form_detect',
+    'dsc.form_impression',
+    'dsc.form_context',
+    'dsc.form_submit',
+    'dsc.form_context',
+    'dsc.form_submit',
+  ]);
+});
+
+test('impression is not set up unless opted in', async () => {
+  const { create, $, show, submit, sleep, observers, impressions } = setupImpression();
+  create();
+  assert.equal(observers.length, 0);
+  show($('#contact'), 1);
+  submit($('#contact'));
+  await sleep(10);
+  assert.equal(impressions(), 0);
+});
+
+test('impression is a no-op without IntersectionObserver', () => {
+  const { create, $, submit, events } = setup(FORM, {
+    beforeLoad(window) { delete window.IntersectionObserver; window.IntersectionObserver = undefined; },
+  });
+  create(IMP);
+  submit($('#contact'));
+  assert.deepEqual(events(), ['dsc.form_detect', 'dsc.form_submit']);
+});
+
+test('destroy stops pending impression timers and observation', async () => {
+  const { create, $, show, sleep, impressions, observers } = setupImpression();
+  const c = create(IMP);
+  show($('#contact'), 0.6);
+  c.destroy();
+  await sleep(50);
+  assert.equal(impressions(), 0);
+  assert.equal(observers[0].targets.size, 0);
+});
+
+test('impression threshold is included in the observer thresholds', () => {
+  const { create, observers } = setupImpression();
+  create({ ...IMP, impressionThreshold: 0.33 });
+  assert.ok(observers[0].options.threshold.includes(0.33));
+});
+
+test('tall forms that span less than the threshold of viewport height do not fire', async () => {
+  const { create, $, show, sleep, impressions } = setupImpression();
+  create(IMP);
+  show($('#contact'), 0.3, { span: 0.4 });
+  await sleep(50);
+  assert.equal(impressions(), 0);
 });

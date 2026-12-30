@@ -12,7 +12,7 @@ export type UserDataKey =
   | 'gender';
 
 /** Events that can be opted into. `detect` always fires. */
-export type EmitType = 'start' | 'submit' | 'context';
+export type EmitType = 'impression' | 'start' | 'submit' | 'context';
 
 export type EventType = 'detect' | EmitType;
 
@@ -67,6 +67,13 @@ export interface ConformalizerConfig {
   fields?: FieldConfig[];
   /** Distinct fields interacted with before `form_start` fires. */
   startThreshold?: number;
+  /**
+   * Fraction (0-1) of the form, or of the viewport's height for tall forms,
+   * that must be visible for `form_impression`.
+   */
+  impressionThreshold?: number;
+  /** Milliseconds the form must stay continuously visible for `form_impression`. */
+  impressionDuration?: number;
   /** Name of the global dataLayer array. */
   dataLayer?: string;
   debug?: boolean;

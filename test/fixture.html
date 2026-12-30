@@ -9,6 +9,8 @@
   </style>
 </head>
 <body>
+  <!-- Tall spacer so the form starts out of view: scroll down to test form_impression. -->
+  <div style="grid-column: 1 / -1; height: 120vh; display: grid; place-items: center; color: #888;">Scroll down ↓</div>
   <!-- Run `npm run build` first, then open this file in a browser. -->
   <div>
     <form id="contact" name="contact" action="#" method="post">
@@ -23,7 +25,7 @@
     <p><button id="inject">Inject another form</button></p>
     <div id="slot"></div>
   </div>
-  <pre id="log"></pre>
+  <pre id="log" style="position: sticky; top: 1rem; align-self: start; max-height: 90vh;"></pre>
 
   <script>
     window.dataLayer = [];
@@ -39,7 +41,7 @@
   <script>
     new Conformalizer({
       namespace: 'dsc',
-      emits: ['start', 'submit', 'context'],
+      emits: ['impression', 'start', 'submit', 'context'],
       selector: 'form:has(input[name="Email"]):has(input[name="PhoneNumber"])',
       debug: true,
       fields: [
