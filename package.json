@@ -2,7 +2,7 @@
   "name": "conformalizer",
   "version": "0.1.0",
   "description": "A utility library that normalizes `dataLayer` events for form interactions.",
-  "main": "index.js",
+  "main": "dist/conformalizer.js",
   "scripts": {
     "build": "node build.mjs",
     "dev": "node build.mjs --watch",
