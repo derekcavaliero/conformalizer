@@ -261,16 +261,16 @@ test('start fires for controls associated via form="id" outside the form', () =>
   assert.deepEqual(events(), ['dsc.form_detect', 'dsc.form_start']);
 });
 
-test('user_data skips empty and whitespace-only values', () => {
+test('empty and whitespace-only values are skipped everywhere', () => {
   const { window, create, $, submit } = setup(
-    `<form id="f"><input name="Email" value=""><input name="PhoneNumber" value="   "><input name="FirstName" value="Jane"><input name="ProjectType" value=""></form>`,
+    `<form id="f"><input name="Email" value=""><input name="PhoneNumber" value="   "><input name="FirstName" value="Jane"><input name="ProjectType" value=""><input name="Interests" value=" "></form>`,
   );
   create();
   submit($('#f'));
   const payload = window.dataLayer.at(-1);
   assert.deepEqual({ ...payload.user_data }, { first_name: 'Jane' });
   assert.equal('email' in payload.user_data, false);
-  assert.equal(payload.form.field_values.project_type, '');
+  assert.deepEqual({ ...payload.form.field_values }, {});
 });
 
 test('form attributes fall back to the detect-time snapshot when removed later', () => {

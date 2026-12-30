@@ -146,7 +146,8 @@ class Conformalizer
 
   /**
    * Pluck mapped field values from a form. Unmapped fields and files are
-   * excluded; repeated values (checkboxes, multi-selects) are comma-joined.
+   * excluded, as are empty values; repeated values (checkboxes,
+   * multi-selects) are comma-joined.
    */
   static getFields(
     form: HTMLFormElement,
@@ -166,8 +167,8 @@ class Conformalizer
       const name = field.as || snakeCase(key);
       if (field.userData && !USER_DATA_KEYS.includes(name)) continue;
 
-      // user_data never carries empty values.
-      if (field.userData && !value.trim()) continue;
+      // Empty values are never emitted.
+      if (!value.trim()) continue;
 
       const target = field.userData ? userData : fieldValues;
       target[name] = target[name] === undefined ? value : `${target[name]},${value}`;
