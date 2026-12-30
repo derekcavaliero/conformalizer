@@ -414,6 +414,31 @@ test('data-form-* attributes win over id, name and the configured provider', () 
   });
 });
 
+test('form.id: data-form-id, then data-formid, then id, then (unknown)', () => {
+  const { window, create, $ } = setup();
+  const form = $('#contact');
+  form.setAttribute('data-form-id', 'a');
+  form.setAttribute('data-formid', 'b');
+  const c = create();
+  const id = () => c.emit('start', form).form.id;
+  assert.equal(id(), 'a');
+  form.removeAttribute('data-form-id');
+  assert.equal(id(), 'b');
+  form.removeAttribute('data-formid');
+  assert.equal(id(), 'contact');
+
+  const bare = setup('<form><input name="Email"></form>');
+  bare.create({ selector: 'form' });
+  assert.equal(bare.window.dataLayer.at(-1).form.id, '(unknown)');
+  assert.equal(bare.window.dataLayer.at(-1).form.name, '');
+});
+
+test('form.name uses the name attribute when there is no data-form-name', () => {
+  const { window, create } = setup('<form name="quote"><input name="name" value="shadow"></form>');
+  create({ selector: 'form' });
+  assert.equal(window.dataLayer.at(-1).form.name, 'quote');
+});
+
 test('empty data-form-* attributes fall back to the usual values', () => {
   const { window, create, $ } = setup();
   ['id', 'name', 'provider'].forEach((name) => $('#contact').setAttribute(`data-form-${name}`, ''));

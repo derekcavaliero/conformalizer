@@ -35,6 +35,9 @@ const CONTROLS = 'input,select,textarea';
 
 const SNAPSHOT_ATTRS = ['id', 'name', 'action', 'method'];
 
+// `form.id` for forms without any kind of ID, so the value is never empty.
+const UNKNOWN_ID = '(unknown)';
+
 const EVENT_TYPES: readonly EventType[] = ['detect', 'impression', 'start', 'input_change', 'context', 'submit'];
 
 // The only events that carry `user_data`.
@@ -413,7 +416,8 @@ class Conformalizer
   /**
    * Builds the form part of a payload: form metadata and `field_values`, plus
    * `user_data` for the events that carry it (see USER_DATA_EVENTS). `id`,
-   * `name` and `provider` can be set with `data-form-*` attributes.
+   * `name` and `provider` can be set with `data-form-*` attributes (`id` also
+   * with `data-formid`, which some form tools use).
    */
   #formMeta(type: EventType, form: HTMLFormElement): PayloadBody
   {
@@ -432,7 +436,7 @@ class Conformalizer
     const { field_values, user_data } = Conformalizer.getFields(form, fields);
 
     const meta: FormMeta = {
-      id: data('id') || attr('id'),
+      id: data('id') || form.getAttribute('data-formid') || attr('id') || UNKNOWN_ID,
       name: data('name') || attr('name'),
       provider: data('provider') || config.provider,
       action: attr('action'),

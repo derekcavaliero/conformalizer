@@ -83,9 +83,15 @@ If `onBeforeDecorate` or `onBeforeEmit` throws, the error is always logged with 
 - `form.field_values` is included on every event. `user_data` is only included on `form_context` and `form_submit`; on other events the key is absent, so check the event type before reading it in `onBeforeEmit`.
 - Values are read with `FormData`. Only mapped fields are included, empty or whitespace-only values are skipped, repeated values (checkboxes, multi-selects) are comma-joined, and files are skipped.
 - `userData: true` fields go into `user_data`. Their output key must be one of: `first_name`, `last_name`, `email`, `phone`, `address`, `city`, `region`, `postal_code`, `country`, `date_of_birth`, `gender`. Fields with any other key are ignored. Values are not normalized yet.
-- `data-form-id`, `data-form-name` and `data-form-provider` attributes on the form, when present and not empty, are used for `form.id`, `form.name` and `form.provider`. They win over the `id`/`name` attributes and the configured `provider`; `onBeforeEmit` can still override them.
+- `form.id`, `form.name` and `form.provider` use the first non-empty value, in this order (`onBeforeEmit` can still override them):
 
-  > Some form tools set `data-form-id` themselves. On those forms, `form.id` is that value rather than the element's `id`.
+  | Key | Order |
+  | --- | --- |
+  | `form.id` | `data-form-id`, `data-formid`, `id`, then `'(unknown)'` |
+  | `form.name` | `data-form-name`, `name`, then an empty string |
+  | `form.provider` | `data-form-provider`, then the configured `provider` |
+
+  > Some form tools set `data-form-id` or `data-formid` themselves. On those forms, `form.id` is that value rather than the element's `id`.
 - `id`, `name`, `action` and `method` are read when the event fires. If an attribute is empty or missing by then (for example an AJAX form script clears `action`), the value saved when the form was detected is used.
 
 ## Decoration
