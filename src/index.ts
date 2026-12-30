@@ -166,6 +166,8 @@ class Conformalizer
    * Manually emit an event for a form, using this instance's config.
    * `extra` is shallow-merged into the payload before `onBeforeEmit`. Returns
    * the payload, or `false` if the type is invalid or the emit was cancelled.
+   * If `onBeforeEmit` throws, the error is logged and the original payload is
+   * pushed.
    */
   emit(type: EventType, form: HTMLFormElement, extra?: EmitExtra): Payload | false
   {
@@ -177,23 +179,30 @@ class Conformalizer
 
     const config = this.#config;
 
-    let payload: Payload = {
+    const build = () => ({
       event: `${config.namespace}.form_${type}`,
       'gtm.element': form,
       ...this.#formMeta(type, form),
       ...extra,
-    } as Payload;
+    }) as Payload;
+
+    let payload = build();
 
     if (config.onBeforeEmit) {
-      const result = config.onBeforeEmit(type, form, payload);
+      try {
+        const result = config.onBeforeEmit(type, form, payload);
 
-      if (result === false) {
-        this.#log('Emit cancelled by onBeforeEmit:', payload.event);
-        return false;
-      }
+        if (result === false) {
+          this.#log('Emit cancelled by onBeforeEmit:', payload.event);
+          return false;
+        }
 
-      if (result) {
-        payload = result;
+        if (result) {
+          payload = result;
+        }
+      } catch (error) {
+        this.#logError('onBeforeEmit', error);
+        payload = build(); // the callback may have half-modified the first one
       }
     }
 
@@ -364,21 +373,29 @@ class Conformalizer
   /**
    * Decorates a form with `data-*` attributes on detection (default
    * `data-conformalizer="<namespace>"`). `onBeforeDecorate` may modify the
-   * attributes or return `false` to skip. Existing attributes are never changed.
+   * attributes or return `false` to skip. If it throws, the error is logged and
+   * the default is used. Existing attributes are never changed.
    */
   #decorate(form: HTMLFormElement): void
   {
-    let attrs: DecorateAttrs = { 'data-conformalizer': this.#config.namespace };
+    const build = (): DecorateAttrs => ({ 'data-conformalizer': this.#config.namespace });
+
+    let attrs = build();
 
     if (this.#config.onBeforeDecorate) {
-      const result = this.#config.onBeforeDecorate(form, attrs);
+      try {
+        const result = this.#config.onBeforeDecorate(form, attrs);
 
-      if (result === false) {
-        return;
-      }
+        if (result === false) {
+          return;
+        }
 
-      if (result) {
-        attrs = result;
+        if (result) {
+          attrs = result;
+        }
+      } catch (error) {
+        this.#logError('onBeforeDecorate', error);
+        attrs = build(); // the callback may have half-modified the first one
       }
     }
 
@@ -628,6 +645,15 @@ class Conformalizer
     if (this.#config?.debug) {
       console.log('[Conformalizer]', ...args);
     }
+  }
+
+  /**
+   * Logs an error thrown by a config callback. Always logged, even without
+   * `debug`: it's a bug in the site's config that would otherwise go unnoticed.
+   */
+  #logError(callback: string, error: unknown): void
+  {
+    console.error(`[Conformalizer] ${callback} threw an error:`, error);
   }
 }
 

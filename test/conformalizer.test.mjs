@@ -223,6 +223,49 @@ test('onBeforeEmit returning undefined keeps the original payload', () => {
   assert.equal(window.dataLayer.at(-1).user_data.email, 'jane@example.com');
 });
 
+test('a throwing onBeforeEmit is logged and the original payload is pushed', async () => {
+  const { window, create, events, $, submit, focus, scanned } = setup();
+  const errors = [];
+  window.console.error = (...args) => errors.push(args);
+  create({
+    onBeforeEmit: (event, form, payload) => {
+      payload.form.provider = 'half-modified';
+      delete payload.form.field_values.project_type;
+      throw new Error('boom');
+    },
+  });
+  focus($('[name=Email]'));
+  submit($('#contact'));
+  // Setup must have finished too: the observer still picks up later forms.
+  window.document.body.insertAdjacentHTML('beforeend', FORM);
+  await scanned();
+  assert.deepEqual(events(), ['dsc.form_detect', 'dsc.form_start', 'dsc.form_submit', 'dsc.form_detect']);
+  Array.from(window.dataLayer).forEach((payload) => {
+    assert.equal(payload.form.provider, 'custom');
+    assert.equal(payload.form.field_values.project_type, 'kitchen');
+  });
+  assert.equal(errors.length, 4);
+  assert.match(errors[0][0], /onBeforeEmit/);
+  assert.equal(errors[0][1].message, 'boom');
+});
+
+test('a throwing onBeforeDecorate is logged and the default decoration is used', () => {
+  const { window, create, events, $ } = setup();
+  const errors = [];
+  window.console.error = (...args) => errors.push(args);
+  create({
+    onBeforeDecorate: (form, attrs) => {
+      attrs['data-half'] = 'yes';
+      throw new Error('boom');
+    },
+  });
+  assert.deepEqual(events(), ['dsc.form_detect']);
+  assert.equal($('#contact').getAttribute('data-conformalizer'), 'dsc');
+  assert.equal($('#contact').hasAttribute('data-half'), false);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0][0], /onBeforeDecorate/);
+});
+
 test('direct mode survives stopPropagation', () => {
   const { create, events, $, submit } = setup();
   create({ mode: 'direct' });

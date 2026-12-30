@@ -1,6 +1,6 @@
 # conformalizer
 
-A tiny (~2.3 KB gzipped), dependency-free library that normalizes form interactions into consistent `dataLayer` events. It's built to be dropped into a GTM Custom HTML tag as a dataLayer adapter.
+A tiny (~2.4 KB gzipped), dependency-free library that normalizes form interactions into consistent `dataLayer` events. It's built to be dropped into a GTM Custom HTML tag as a dataLayer adapter.
 
 ## Install (GTM Custom HTML)
 
@@ -42,6 +42,8 @@ You can create multiple instances, for example one per form provider or markup p
 | `debug` | `false` | Log payloads to the console. |
 | `onBeforeDecorate` | `null` | `(form, attrs) => attrs \| false`. |
 | `onBeforeEmit` | `null` | `(event, form, payload) => payload \| false \| undefined`. |
+
+If `onBeforeDecorate` or `onBeforeEmit` throws, the error is always logged with `console.error` (even without `debug`) and tracking continues with the original, unmodified attributes or payload. If you use `onBeforeEmit` to cancel events or remove data, handle errors inside the callback.
 
 ## Events
 
