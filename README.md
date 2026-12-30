@@ -1,0 +1,95 @@
+# conformalizer
+
+A tiny (~1.6 KB gzipped), dependency-free library that normalizes form interactions into consistent `dataLayer` events. It's built to be dropped into a GTM Custom HTML tag as a dataLayer adapter.
+
+## Install (GTM Custom HTML)
+
+```html
+<script>
+  /* paste dist/conformalizer.js here */
+</script>
+<script>
+  new Conformalizer({
+    namespace: 'dsc',
+    emits: ['start', 'submit'],
+    provider: 'custom',
+    selector: 'form:has(input[name="Email"]):has(input[name="PhoneNumber"])',
+    fields: [
+      { key: 'ProjectType', as: 'project_type' },
+      { key: 'Email', as: 'email', userData: true },
+      { key: 'PhoneNumber', as: 'phone', userData: true },
+    ],
+  });
+</script>
+```
+
+You can create multiple instances, for example one per form provider or markup pattern. Each one tracks its own state.
+
+## Config
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `selector` | **required** | CSS selector a form must match. |
+| `namespace` | `'dsc'` | Event prefix: `<namespace>.form_<type>`. |
+| `mode` | `'delegate'` | `'delegate'` attaches listeners to `document`. `'direct'` attaches them to each detected form; use it when site scripts call `stopPropagation()`. |
+| `emits` | `['start', 'submit']` | Any of `'start'`, `'submit'`, `'context'`. `detect` always fires. |
+| `provider` | `'custom'` | A label written to `form.provider`. |
+| `fields` | `[]` | `{ key, as?, userData? }`. `key` is the field's `name` attribute. `as` renames it in the output (default: `snake_case(key)`). |
+| `startThreshold` | `1` | Number of distinct fields a user must interact with before `form_start` fires. |
+| `dataLayer` | `'dataLayer'` | Name of the global dataLayer array. |
+| `debug` | `false` | Log payloads to the console. |
+| `onBeforeDecorate` | `null` | `(form, attrs) => attrs \| false`. |
+| `onBeforeEmit` | `null` | `(event, form, payload) => payload \| false \| undefined`. |
+
+## Events
+
+- **`form_detect`** fires once per form per instance: on the initial scan, when a `MutationObserver` sees a matching form appear (including when fields are injected into an existing form and it starts matching a `:has()` selector), or on the first interaction with a form that hasn't been seen yet.
+- **`form_start`** fires once per form, after `startThreshold` distinct fields receive `focusin` or `input`.
+- **`form_submit`** fires on the native `submit` event, in the bubble phase.
+- **`form_context`** fires on `submit` in the **capture phase**, before the site's own submit handlers run. Use it to *enrich* sites that already push their own submit events without context: GTM's data model merges `form` and `user_data`, so tags triggered by the site's later event can read them.
+
+  > Don't use `form_context` as a conversion trigger. It fires before validation and before any of the site's handlers, so it marks a submit *attempt*. Trigger on the site's own event (or `form_submit`), and read the context variables from there.
+
+## Payload
+
+```js
+{
+  event: 'dsc.form_submit',
+  form: {
+    id: 'contact',
+    name: 'contact',
+    provider: 'custom',
+    action: '/thanks',
+    method: 'post',
+    field_values: { project_type: 'kitchen' },
+  },
+  user_data: { email: 'jane@example.com', phone: '555-0100' },
+}
+```
+
+- Values are read with `FormData`. Only mapped fields are included, repeated values (checkboxes, multi-selects) are comma-joined, and files are skipped.
+- `userData: true` fields go into `user_data`. Their output key must be one of: `first_name`, `last_name`, `email`, `phone`, `address`, `city`, `region`, `postal_code`, `country`, `date_of_birth`, `gender`. Fields with any other key are ignored. Values are not normalized yet.
+
+## Decoration
+
+Detected forms get `data-conformalizer="<namespace>"`. `onBeforeDecorate` can return a different attribute map, or `false` to skip decoration. Only `data-*` attributes are applied, and existing attributes are never overwritten.
+
+## Manual emitting
+
+```js
+const c = new Conformalizer({ ... });
+c.emit('submit', formEl, { lead_id: 42 }); // `extra` is shallow-merged into the payload
+c.destroy();                               // removes listeners and the observer
+Conformalizer.version;
+```
+
+## Development
+
+```sh
+npm run dev        # watch build (unminified, inline sourcemap)
+npm run build      # dist/conformalizer.js
+npm run typecheck
+npm test           # build + node --test with happy-dom
+```
+
+Open `test/fixture.html` in a browser after building to check events by hand.

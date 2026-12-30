@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Conformalizer fixture</title>
+  <style>
+    body { font: 14px/1.5 system-ui, sans-serif; max-width: 960px; margin: 2rem auto; display: grid; grid-template-columns: 1fr 1fr; gap: 2rem; }
+    form { display: grid; gap: .5rem; } pre { background: #f4f4f4; padding: 1rem; overflow: auto; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <!-- Run `npm run build` first, then open this file in a browser. -->
+  <div>
+    <form id="contact" name="contact" action="#" method="post">
+      <input name="FirstName" placeholder="First name">
+      <input name="Email" placeholder="Email">
+      <input name="PhoneNumber" placeholder="Phone">
+      <select name="ProjectType"><option>kitchen</option><option>bath</option></select>
+      <label><input type="checkbox" name="Interests" value="a"> A</label>
+      <label><input type="checkbox" name="Interests" value="b"> B</label>
+      <button>Submit</button>
+    </form>
+    <p><button id="inject">Inject another form</button></p>
+    <div id="slot"></div>
+  </div>
+  <pre id="log"></pre>
+
+  <script>
+    window.dataLayer = [];
+    const log = document.getElementById('log');
+    const push = dataLayer.push.bind(dataLayer);
+    dataLayer.push = (...args) => { log.textContent = JSON.stringify(args[0], null, 2) + '\n\n' + log.textContent; return push(...args); };
+    document.addEventListener('submit', (e) => e.preventDefault());
+    document.getElementById('inject').onclick = () => {
+      document.getElementById('slot').innerHTML = document.getElementById('contact').outerHTML.replace('id="contact"', 'id="injected"').replace(/ data-conformalizer="[^"]*"/, '');
+    };
+  </script>
+  <script src="../dist/conformalizer.js"></script>
+  <script>
+    new Conformalizer({
+      namespace: 'dsc',
+      emits: ['start', 'submit', 'context'],
+      selector: 'form:has(input[name="Email"]):has(input[name="PhoneNumber"])',
+      debug: true,
+      fields: [
+        { key: 'ProjectType', as: 'project_type' },
+        { key: 'Interests' },
+        { key: 'FirstName', userData: true },
+        { key: 'Email', as: 'email', userData: true },
+        { key: 'PhoneNumber', as: 'phone', userData: true },
+      ],
+    });
+  </script>
+</body>
+</html>
